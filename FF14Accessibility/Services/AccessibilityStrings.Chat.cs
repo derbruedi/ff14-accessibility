@@ -173,6 +173,29 @@ public static partial class AccessibilityStrings
         _                  => L("Unbekannt", "Unknown", "Неизвестный"),
     };
 
+    /// <summary>Menüzeile für den Klangsatz aller Mod-Töne außer Sprache.</summary>
+    public static string OptSoundSet => L("Klangsatz", "Sound set", "Набор звуков");
+
+    /// <summary>Name eines Klangsatzes, wie ihn die Auswahl vorliest.</summary>
+    public static string SoundSetName(SoundSet set) => set switch
+    {
+        SoundSet.Classic => L("Klassisch, eine Glocke für alle Töne", "Classic, one bell for every sound", "Классический, один колокольчик для всех звуков"),
+        SoundSet.Genny   => L("Neu, jeder Ton ein eigenes Instrument", "New, every sound its own instrument", "Новый, у каждого звука свой инструмент"),
+        _                => L("Unbekannt", "Unknown", "Неизвестный"),
+    };
+
+    /// <summary>Bestätigung nach der Wahl eines Klangsatzes.</summary>
+    public static string SoundSetSet(string value) =>
+        L($"Klangsatz {value}.", $"Sound set {value}.", $"Набор звуков: {value}.");
+
+    /// <summary>Der Klangsatz "Neu" ist gewählt, seine Dateien fehlen aber. Wird beim
+    /// Start und bei der Wahl gesagt, damit die klassischen Töne nicht wie ein
+    /// stiller Fehlschlag wirken.</summary>
+    public static string SoundSetMissing =>
+        L("Die Klangdateien des neuen Klangsatzes fehlen, ich spiele die klassischen Töne. Bitte das Plugin neu installieren.",
+          "The sound files of the new sound set are missing; playing the classic sounds. Please reinstall the plugin.",
+          "Файлы нового набора звуков отсутствуют, играю классические звуки. Пожалуйста, переустанови плагин.");
+
     /// <summary>Die Zeile, die das Untermenü öffnet: "Klang AoE-Warnung, Weich".</summary>
     public static string OptionChoice(string name, string value) =>
         L($"{name}, {value}", $"{name}, {value}", $"{name}, {value}");
@@ -516,14 +539,15 @@ public static partial class AccessibilityStrings
         L("Nachlese-Kategorien ein- und ausschalten", "Switch chat history categories on and off", "Включать и выключать категории истории чата");
 
     /// <summary>
-    /// Der Titel der Sortier-Ebene. Sagt den Kategoriensatz mit, weil es zwei
+    /// Der Titel der Sortier-Ebene. Sagt den Kategoriensatz mit, weil es drei
     /// davon gibt und der Spieler sonst nicht wüsste, welchen er gerade
-    /// umsortiert: in einem Tiefen Gewölbe gilt ein eigener, kürzerer Satz.
+    /// umsortiert: Welt, Instanz und Tiefes Gewölbe.
     /// </summary>
     public static string OrderTitle(string set) =>
         L($"Reihenfolge: {set}", $"Order: {set}", $"Порядок: {set}");
 
     public static string OrderSetWorld => L("Welt", "World", "Мир");
+    public static string OrderSetInstance => L("Instanz", "Instance", "Инстанс");
     public static string OrderSetDeepDungeon => L("Tiefes Gewölbe", "Deep dungeon", "Глубокое подземелье");
     public static string OrderSetChat => L("Nachlese", "Chat history", "История чата");
 

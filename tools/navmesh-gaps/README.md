@@ -16,6 +16,25 @@ navmeshgaps [zonen-filter] [--gap <m>] [--drop <m>] [--min <polygone>]
 Am Ende steht eine Rangliste über alle Zonen, sortiert danach, **wie viel Fläche
 eine Verbindung erschließen würde** — nicht danach, wie schmal die Lücke ist.
 
+## Quest-Ziele vorab prüfen: `--targets`
+
+```
+navmeshgaps d2f1 --targets [--from x,y,z]
+```
+
+Nimmt aus den Spieldaten (Level-Blatt) jeden **benannten** NPC (Typ 8) und jedes
+benannte Objekt (Typ 45) des Gebiets und prüft, ob er auf derselben Fläche steht
+wie das Hauptgelände (größte Fläche) oder wie `--from`. Gelistet werden nur die
+abgeschnittenen, je mit ihrer Insel und der nächsten Annäherung — dort gehört
+eine Brücke hin. Gegenprobe 2026-11-28, Dravanisches Vorland: 501 Ziele, 36
+abgeschnitten, darunter Aimebert (NPC 1011932), also genau der Fall, an dem der
+Auto-Lauf hängen blieb.
+
+Auch hier entscheidet nichts automatisch: jede Zeile mit `tools/zone-probe`
+prüfen, Endpunkte mit `--from`/`--at` messen, dann in `MeshBridgeService`
+eintragen. Brücken, die schon eingetragen sind, kennt das Werkzeug nicht — ein
+gelisteter Punkt kann also bereits versorgt sein.
+
 ## Warum solche Lücken entstehen
 
 Aus vnavmeshs eigenem Baucode: `NavmeshBuilder.cs:74` rechnet

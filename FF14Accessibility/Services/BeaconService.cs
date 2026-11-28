@@ -98,6 +98,7 @@ public sealed class BeaconService : IDisposable
     private readonly Configuration _config;
     private readonly TolkService _tolk;
     private readonly CueService _cue;
+    private readonly GennySounds _sounds;
     private readonly IPluginLog _log;
 
     private WaveOutEvent? _output;
@@ -129,11 +130,12 @@ public sealed class BeaconService : IDisposable
     internal ulong DebugTargetKey => _lastTargetKey;
 #endif
 
-    public BeaconService(Configuration config, TolkService tolk, CueService cue, IPluginLog log)
+    public BeaconService(Configuration config, TolkService tolk, CueService cue, GennySounds sounds, IPluginLog log)
     {
         _config = config;
         _tolk = tolk;
         _cue = cue;
+        _sounds = sounds;
         _log = log;
     }
 
@@ -329,6 +331,19 @@ public sealed class BeaconService : IDisposable
         var closeness = (float)Math.Clamp(1.0 - (absAngle - AlignedDeg) / (180.0 - AlignedDeg), 0.0, 1.0);
         provider.PeriodSeconds = 0.4f + 0.55f * closeness;
         provider.PulseCount = voice.Pulses;
+
+        // "Neu" set: the kind's own instrument instead of the shared bell. The
+        // clip was rendered at the kind's base pitch, so Frequency / reference
+        // is exactly the classic pitch bend - the steering stays identical.
+        if (_config.SoundSet == SoundSet.Genny && _sounds.Beacon(kind) is { } clip)
+        {
+            provider.ClipReferenceHz = clip.ReferenceHz;
+            provider.Clip = clip.Clip;
+        }
+        else
+        {
+            provider.Clip = null;
+        }
     }
 
     /// <summary>
@@ -383,6 +398,20 @@ internal sealed class BeaconSampleProvider : ISampleProvider
     /// <summary>Ausrichtung stimmt (oder kein Ziel): es wird Stille ausgegeben.</summary>
     public volatile bool Silent;
 
+    /// <summary>Klangsatz "Neu": die Aufnahme der Zielart, die je Schlag neu
+    /// angeschlagen wird. Null = die klassische Glocke.</summary>
+    public volatile float[]? Clip;
+
+    /// <summary>Tonhoehe, auf der <see cref="Clip"/> aufgenommen ist.</summary>
+    public volatile float ClipReferenceHz = 587f;
+
+    // Ein Schlag klingt laenger als der Abstand zum naechsten (150 ms bei
+    // mehreren Schlaegen, ab 0,4 s Takt) - die Aufnahmen duerfen sich also
+    // ueberlappen. Vier Stimmen reichen fuer drei Schlaege plus den Ausklang
+    // des vorigen Takts; die aelteste wird ueberschrieben.
+    private readonly SampleVoice[] _voices = new SampleVoice[4];
+    private int _nextVoice;
+
     /// <summary>
     /// Neues Ziel: den laufenden Takt abbrechen und beim naechsten Puffer mit
     /// einem vollen Anschlag neu beginnen. Wird vom Wiedergabefaden selbst
@@ -405,6 +434,7 @@ internal sealed class BeaconSampleProvider : ISampleProvider
             // Ausklang.
             _posInPeriod = 0;
             _phase = 0;
+            StopVoices();
             return frames * 2;
         }
 
@@ -413,7 +443,11 @@ internal sealed class BeaconSampleProvider : ISampleProvider
             Restart = false;
             _posInPeriod = 0;
             _phase = 0;
+            StopVoices();
         }
+
+        var clip = Clip;
+        var clipRate = Frequency / ClipReferenceHz;
 
         var period = Math.Max(1, (int)(PeriodSeconds * Rate));
         // Bis zu DREI Schlaege: der Fluchtton braucht ein Muster, das sich von
@@ -439,9 +473,20 @@ internal sealed class BeaconSampleProvider : ISampleProvider
 
             if (posInPulse == 0) _phase = 0;
 
-            var env = ToneSynth.PluckEnvelope(posInPulse, AttackSamples, DecayTauSamples);
             var sample = 0f;
-            if (env > 0.0008f)
+            if (clip != null)
+            {
+                if (posInPulse == 0 && _posInPeriod < pulses * SecondPulseOffset)
+                {
+                    _voices[_nextVoice].Start(clip);
+                    _nextVoice = (_nextVoice + 1) % _voices.Length;
+                }
+
+                for (var v = 0; v < _voices.Length; v++)
+                    sample += _voices[v].Next(clipRate);
+                sample *= Volume * DistanceFactor;
+            }
+            else if (ToneSynth.PluckEnvelope(posInPulse, AttackSamples, DecayTauSamples) is var env && env > 0.0008f)
             {
                 _phase += 2.0 * Math.PI * Frequency / Rate;
                 if (_phase > 2.0 * Math.PI) _phase -= 2.0 * Math.PI;
@@ -458,5 +503,10 @@ internal sealed class BeaconSampleProvider : ISampleProvider
         }
 
         return frames * 2;
+    }
+
+    private void StopVoices()
+    {
+        for (var v = 0; v < _voices.Length; v++) _voices[v].Stop();
     }
 }

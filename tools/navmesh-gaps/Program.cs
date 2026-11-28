@@ -75,6 +75,10 @@ string filter = null;
 // tight radius), so a destination can be judged BEFORE going in-game.
 Vector3? from = null;
 var probes = new List<Vector3>();
+// Target mode: every named NPC and object the game places in the zone (Level
+// sheet), judged against the zone's main ground - finds quest spots on detached
+// ledges BEFORE a player walks into them.
+var targets = false;
 var probeRadiusXZ = 2.0f;   // same values ZoneBorderService passes
 var probeRadiusY = 5.0f;
 
@@ -87,6 +91,7 @@ for (var i = 0; i < args.Length; i++)
         case "--min" when i + 1 < args.Length:   minComponent = int.Parse(args[++i], CultureInfo.InvariantCulture); break;
         case "--from" when i + 1 < args.Length:  from = ParseVec(args[++i]); break;
         case "--at" when i + 1 < args.Length:    probes.Add(ParseVec(args[++i])); break;
+        case "--targets":                        targets = true; break;
         case "--radius" when i + 1 < args.Length:
         {
             var parts = args[++i].Split(',');
@@ -113,6 +118,8 @@ void Usage()
     Console.WriteLine();
     Console.WriteLine("  Point mode - can this spot be walked to, before testing in-game:");
     Console.WriteLine("  --from x,y,z  the character's position (defines what 'reachable' means)");
+    Console.WriteLine("  --targets     judge every named NPC / object of the zone (Level sheet) against");
+    Console.WriteLine("                the main ground (or --from), list the ones cut off from it");
     Console.WriteLine("  --at x,y,z    a destination to judge; repeatable, judged in order");
     Console.WriteLine($"  --radius xz[,y]  search box around each point (default {probeRadiusXZ:F1},{probeRadiusY:F1}");
     Console.WriteLine("                   - the values the plugin itself passes)");
@@ -145,11 +152,12 @@ Console.WriteLine($"{files.Count} mesh(es), gap <= {maxGap:F1} m, drop <= {maxDr
 // underscores of its own - so build it forwards from the sheet instead.
 var byBg = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
 var zoneNames = new Dictionary<uint, string>();
+Lumina.GameData game = null;
 try
 {
     var sqpack = Environment.GetEnvironmentVariable("FFXIV_SQPACK")
                  ?? @"K:\SteamLibrary\steamapps\common\FINAL FANTASY XIV Online\game\sqpack";
-    var game = new Lumina.GameData(sqpack, new Lumina.LuminaOptions { PanicOnSheetChecksumMismatch = false });
+    game = new Lumina.GameData(sqpack, new Lumina.LuminaOptions { PanicOnSheetChecksumMismatch = false });
     foreach (var row in game.GetExcelSheet<Lumina.Excel.Sheets.TerritoryType>())
     {
         var bg = row.Bg.ExtractText();
@@ -194,6 +202,20 @@ foreach (var file in files)
     catch (Exception ex)
     {
         Console.WriteLine($"--- {name}: not readable ({ex.Message})");
+        continue;
+    }
+
+    if (targets)
+    {
+        var zoneName = TerritoryOf(name) is uint tid && zoneNames.TryGetValue(tid, out var tn) ? tn : "?";
+        Console.WriteLine($"--- {zoneName}  [{name}]");
+        if (game == null || TerritoryOf(name) is not uint territory)
+        {
+            Console.WriteLine("    no sqpack / unknown territory - the Level sheet cannot be read.");
+            continue;
+        }
+        JudgeTargets(mesh, game, territory, from, probeRadiusXZ, probeRadiusY);
+        Console.WriteLine();
         continue;
     }
 
@@ -442,6 +464,76 @@ static Vector3 ParseVec(string s)
 // together with where the character stands. vnavmesh does the second half with a
 // FloodFillAwareFilter; here it is the surface split, which answers the same
 // question - is there any route at all.
+/// <summary>
+/// Every Level row of the territory that places a named NPC (Type 8, ENpcBase)
+/// or object (Type 45, EObj) - the same Level.Object/Type link the plugin reads
+/// for quest markers (QuestMarkerService.GetQuestObjectIds). Each is judged
+/// against the ground the character would stand on: --from if given, else the
+/// zone's largest surface. Only the ones cut off are listed, with the island they
+/// stand on and its closest approach - that pair is where a bridge would go.
+/// Nothing here decides: every hit still needs zoneprobe before it becomes one.
+/// </summary>
+static void JudgeTargets(DtNavMesh mesh, Lumina.GameData game, uint territory, Vector3? from, float radiusXZ, float radiusY)
+{
+    var query = new DtNavMeshQuery(mesh);
+    var filter = new DtQueryDefaultFilter();
+    var extents = new RcVec3f(radiusXZ, radiusY, radiusXZ);
+
+    HashSet<long> ground;
+    if (from is Vector3 origin)
+    {
+        query.FindNearestPoly(new RcVec3f(origin.X, origin.Y, origin.Z), extents, filter, out var startRef, out _, out _);
+        if (startRef == 0)
+        {
+            Console.WriteLine("    FROM: no mesh within the search box.");
+            return;
+        }
+        ground = Flood(mesh, startRef);
+    }
+    else
+    {
+        ground = SplitIntoSurfaces(mesh, out _).OrderByDescending(x => x.Count).First().ToHashSet();
+    }
+    Console.WriteLine($"    reference ground: {ground.Count} polys{(from != null ? " (from FROM)" : " (largest surface)")}.");
+    var groundBorder = BorderVertices(mesh, ground.ToList());
+
+    var npcNames = game.GetExcelSheet<Lumina.Excel.Sheets.ENpcResident>(Lumina.Data.Language.German);
+    var objNames = game.GetExcelSheet<Lumina.Excel.Sheets.EObjName>(Lumina.Data.Language.German);
+
+    var judged = 0;
+    var offMesh = 0;
+    var cutOff = new List<(string Label, Vector3 Pos, long Poly)>();
+    foreach (var level in game.GetExcelSheet<Lumina.Excel.Sheets.Level>())
+    {
+        if (level.Territory.RowId != territory) continue;
+        if (level.Type != 8 && level.Type != 45) continue;
+
+        var id = level.Object.RowId;
+        var label = level.Type == 8
+            ? (npcNames != null && npcNames.TryGetRow(id, out var npc) ? npc.Singular.ExtractText() : "")
+            : (objNames != null && objNames.TryGetRow(id, out var obj) ? obj.Singular.ExtractText() : "");
+        if (string.IsNullOrWhiteSpace(label)) continue;   // unnamed: scenery or cutscene extras
+        // German sheet names carry declension markers ("wild[a] Drache").
+        label = System.Text.RegularExpressions.Regex.Replace(label, @"\[[a-z]\]", "");
+
+        judged++;
+        var pos = new Vector3(level.X, level.Y, level.Z);
+        query.FindNearestPoly(new RcVec3f(pos.X, pos.Y, pos.Z), extents, filter, out var reference, out _, out _);
+        if (reference == 0) { offMesh++; continue; }
+        if (ground.Contains(reference)) continue;
+        cutOff.Add(($"{label} ({(level.Type == 8 ? "NPC" : "Objekt")} {id}, Level {level.RowId})", pos, reference));
+    }
+
+    Console.WriteLine($"    {judged} named NPCs/objects; {offMesh} with no mesh within " +
+                      $"{radiusXZ:F1} m / {radiusY:F1} m (counters, interiors - not judged); " +
+                      $"{cutOff.Count} CUT OFF from the reference ground:");
+    foreach (var (label, pos, poly) in cutOff.OrderBy(c => c.Label))
+    {
+        Console.WriteLine($"    - {label} at ({pos.X:F1}|{pos.Y:F1}|{pos.Z:F1})");
+        DescribeIsland(mesh, poly, groundBorder);
+    }
+}
+
 static void JudgePoints(DtNavMesh mesh, Vector3? from, List<Vector3> probes, float radiusXZ, float radiusY)
 {
     var query = new DtNavMeshQuery(mesh);

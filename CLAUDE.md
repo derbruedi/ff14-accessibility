@@ -108,6 +108,10 @@ A workaround without all four steps is a bug.
   Nur lokal beim User. Öffentlich erlaubt sind allein die Routen-JSONs von
   GitHub (erdelf/AutoDuty) für DungeonPaths — nicht das Plugin, keine Binaries,
   keine private Einrichtung. Vor Push/Release gegenprüfen.
+- **Questionable (Fremd-Plugin) — NIE committen, NIE pushen, NIE in Releases.**
+  Nur lokal beim User (2026-10-23). Nicht in latest.zip oder repo.json.
+  Dialog- und Kampfautomatik nicht ins öffentliche Plugin übernehmen.
+  Vor Push/Release gegenprüfen.
 
 # Session & Context Management
 

@@ -130,4 +130,64 @@ public class HuntSpawnCatalogTests
             Directory.Delete(dir, recursive: true);
         }
     }
+
+    private const string TeamcraftSample = """
+        # header comment
+        BNpcNameId,TerritoryTypeId,MapId,MapX,MapY
+        250,145,22,20.1,27.3
+        639,137,17,30.5,25.25
+        639,137,17,31.0,24.0
+        """;
+
+    [Fact]
+    public void DownloadedListWinsAndTeamcraftFillsTheGap()
+    {
+        var catalog = HuntSpawnCatalog.Parse(Sample);
+        Assert.Equal(3, catalog.LoadFallback(TeamcraftSample));
+
+        // Amalj'aa-Jaeger steht in beiden Listen: der Download bleibt massgeblich.
+        var (hunter, source) = catalog.FindWithSource(250, 145);
+        Assert.Equal("Download", source);
+        Assert.Single(hunter);
+        Assert.Equal(19f, hunter[0].MapX);
+
+        // Kolibri fehlt im Download: Teamcraft antwortet, ohne Welt-Z.
+        var (bird, birdSource) = catalog.FindWithSource(639, 137);
+        Assert.Equal("Teamcraft", birdSource);
+        Assert.Equal(2, bird.Count);
+        Assert.Equal(25.25f, bird[0].MapY, 3);
+        Assert.True(float.IsNaN(bird[0].WorldZ));
+
+        Assert.Equal((0, string.Empty), (catalog.Find(639, 138).Count, catalog.FindWithSource(639, 138).Source));
+    }
+
+    [Fact]
+    public void ReloadingTheDownloadKeepsTeamcraft()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "ff14-hunt-spawns-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var catalog = new HuntSpawnCatalog();
+            catalog.LoadFallback(TeamcraftSample);
+            // No file at all: download missing, Teamcraft must still answer.
+            Assert.True(catalog.TryLoad(Path.Combine(dir, "fehlt.csv"), out _, out _));
+            Assert.Equal("Teamcraft", catalog.FindWithSource(250, 145).Source);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void BundledTeamcraftListIsEmbeddedAndCoversKolibri()
+    {
+        var csv = HuntSpawnCatalog.ReadBundledTeamcraft();
+        Assert.False(string.IsNullOrEmpty(csv));
+        var catalog = new HuntSpawnCatalog();
+        Assert.True(catalog.LoadFallback(csv) > 1000);
+        // Kolibri (BNpcName 639) in Oestliches La Noscea (137), measured gap 2026-11-13.
+        Assert.NotEmpty(catalog.Find(639, 137));
+    }
 }

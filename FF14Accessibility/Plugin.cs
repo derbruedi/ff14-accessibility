@@ -59,6 +59,7 @@ public sealed partial class Plugin : IDalamudPlugin
     private readonly BeaconService      _beacon;
     private readonly EscapeRouteService _escape;
     private readonly CueService         _cue;
+    private readonly GennySounds        _sounds;
     private readonly CooldownService    _cooldown;
     private readonly ReadyAnnouncementBatch _readyAnnouncements = new();
     private readonly JobGaugeService    _jobGauge;
@@ -238,9 +239,25 @@ public sealed partial class Plugin : IDalamudPlugin
     // 6.08.18 lokal: Chat-Absender Kontextmenü (Strg+Umschalt+BildAuf) + Numpad3-Ziel.
     // 6.08.19: Charakterauswahl — eine Ansage (Name, Job, Ort) statt Scan-Sturm.
     // 6.08.20: Mitstreiter-Taste (PR 27 Port) — Strg+Umschalt+C öffnet/vorliest.
+    // 6.08.145: Klangsatz Neu (genny), Brücken-Ketten, kein Weg wird sofort gesagt.
+    // 6.08.144: PR 52 Lage zum Gegner und PR 53 Arsenal-Schalter.
+    // 6.08.143: JournalResult-Auswahl nennt Stufe und Werte zum Tooltip-Namen.
+    // 6.08.142: Benannte Quest-Auswahl nennt Stufe und Werte, nicht nur den Namen.
+    // 6.08.141: Ein Ziel über dem Hang läuft zum höheren Boden, nicht ins Tal.
+    // 6.08.140: Jedes Laufziel und jedes Anvisieren schaut auf den Punkt.
+    // 6.08.139: Ankunft und Benutzen schauen zum Ätheryten, auch nach oben.
+    // 6.08.138: Ätheryt-Lauf zum geladenen Kristall. Koordinaten-Suche startet auf Spielerhöhe.
+    // 6.08.136: Numpad 3 läuft nach der Tür die aufgezeichnete Treppe. Erst Norden, dann hinunter.
+    // 6.08.135: Der Kampf beginnt in Level 5853266, Radius 3,80 m. Dahin läuft die Quest.
+    // 6.08.133: Der Abgang wird auf der eingetragenen Linie gemessen.
+    //           Innenpunkt der Mühle bis zum Kampfstand. Kein Treppenpunkt in der Datei.
+    // 6.08.132: Gorgagne-Tür, nur das gerade Stück auf dem oberen Boden.
+    //           Danach bleibt der gemessene Abgang. Kein Weg nach unten aus der Datei.
+    // 6.08.131: Quest-Auslöser auf einer anderen Etage behält die echte Höhe.
+    //           Numpad 3 läuft zum gemessenen Abgang und sagt dort nicht "Ziel erreicht".
     // 6.08.129: Beschwörer sagt eine Primae nur, wenn sie jetzt beschworen werden kann.
     // 6.08.128: Windäther-Kategorie erst, wenn das Menü Windätherquellen frei ist.
-    private const string PluginVersion    = "6.08.129";
+    private const string PluginVersion    = "6.08.145";
     // Der Tag nennt, was diese Fassung MITBRINGT, nicht woher sie stammt: die
     // russische Schicht auf dem Stand des Autors 6.08.35 (Auftragstext im
     // Quest-Tracker des Autors, siehe package-Schritt).
@@ -440,8 +457,20 @@ public sealed partial class Plugin : IDalamudPlugin
         _tolk       = new TolkService(Log);
         // Cue VOR Beacon: der Peil-Ton braucht ihn fuer den Einrast-Ton, der
         // erklaert, warum er beim richtigen Stand schweigt.
-        _cue          = new CueService(_config, Log);
-        _beacon       = new BeaconService(_config, _tolk, _cue, Log);
+        // Klangsatz "Neu" (assets/sounds): einmal geladen, von allen Tonquellen
+        // geteilt. Fehlt er, wird das gesagt - die Toene laufen dann klassisch.
+        _sounds       = new GennySounds(System.IO.Path.Combine(
+                            PluginInterface.AssemblyLocation.DirectoryName!, "assets", "sounds"));
+        if (_sounds.Available)
+            Log.Info($"[Klang] Klangsatz Neu geladen: {_sounds.Count} Dateien.");
+        else
+        {
+            Log.Error($"[Klang] Klangsatz Neu nicht ladbar: {_sounds.LoadError}");
+            if (_config.SoundSet == SoundSet.Genny)
+                _tolk.Speak(AccessibilityStrings.SoundSetMissing);
+        }
+        _cue          = new CueService(_config, _sounds, Log);
+        _beacon       = new BeaconService(_config, _tolk, _cue, _sounds, Log);
         _gearInfo     = new GearInfoService(DataManager, Log);
         // [Ausruestungs-Vergleich] Braucht nur das Fenster und die Sprachausgabe;
         // _gearInfo liefert die vollen Klassennamen, weil das Fenster selbst nur
@@ -540,6 +569,16 @@ public sealed partial class Plugin : IDalamudPlugin
         _dungeonRoute = new DungeonRouteService(PluginInterface, ClientState, _objectNames, Log);
         _dungeonPaths = new DungeonPathDownloadService(Log);
         _huntSpawns = new HuntSpawnCatalog();
+        // Mitgelieferte Teamcraft-Standorte: fuellen die Luecken der
+        // heruntergeladenen Liste und tragen allein, wenn der Download fehlt.
+        var bundledHunts = _huntSpawns.LoadFallback(HuntSpawnCatalog.ReadBundledTeamcraft());
+        if (bundledHunts == 0)
+        {
+            Log.Error("[Jagd] Mitgelieferte Teamcraft-Standorte fehlen im Plugin (Build-Fehler?).");
+            _tolk.Speak(AccessibilityStrings.HuntSpawnsFailed);
+        }
+        else
+            Log.Info($"[Jagd] {bundledHunts} mitgelieferte Teamcraft-Standorte geladen.");
         _huntSpawnDownload = new HuntSpawnDownloadService(Log);
         _updates = new UpdateService(Log, PluginInterface.AssemblyLocation.FullName);
         // Tells apart several objects sharing one name and remembers where the
@@ -709,7 +748,7 @@ public sealed partial class Plugin : IDalamudPlugin
         // ist.
         _chatBackfill = new ChatBackfill(_chatReader, _history, _chatFilters, Log);
         _toasts     = new ToastService(ToastGui, TargetManager, _tolk, _config, Log);
-        _aoeWarn    = new AoeWarningService(_config, Log);
+        _aoeWarn    = new AoeWarningService(_config, _sounds, Log);
         _warnVoice  = new WarningVoiceService(_config, Log);
         _combat     = new CombatService(ObjectTable, TargetManager, GameGui, DataManager, _tolk, _config, _history, _aoeWarn, _escape, _warnVoice, _leveEnemies, Log, descriptions);
         _positionalVoice = new PositionalVoiceService(_config, Log);
@@ -723,7 +762,7 @@ public sealed partial class Plugin : IDalamudPlugin
             ClientState, ObjectTable, TargetManager, _cue, _config, Log);
         _blunderville = new BlundervilleGuideService(
             ClientState, ObjectTable, _tolk, _beacon, _config, Log);
-        _vitals     = new VitalsService(ObjectTable, _config, Log);
+        _vitals     = new VitalsService(ObjectTable, _config, _sounds, Log);
         // Die Zahlwoerter des Heilmonitors liegen als fertige Klangdateien neben
         // der Plugin-DLL (assets\partymonitor), uebernommen aus Sku.
         _partyMonitor = new PartyMonitorService(
@@ -1962,15 +2001,21 @@ public sealed partial class Plugin : IDalamudPlugin
             return;
         }
 
-        // Snap the 2D map point onto the walkable mesh (map coords carry no height).
-        var floor = _autoWalk.ResolveFloorPoint(approx.Value) ?? approx.Value;
+        // Map coordinates have no height. Y=0 is sea level and picks the floor
+        // closest to it. Pasting 27.7 / 34.4 in the Churning Mists snapped to a
+        // ledge at Y 11.5 and a 681 m detour (log 2026-10-31). Start at the
+        // player's height, the same way a map-place walk already does.
+        var playerY = ObjectTable.LocalPlayer?.Position.Y ?? 0f;
+        var seed = PlaceDestination.WalkSeed(approx.Value, crystal: null, border: null, playerY);
+        var floor = _autoWalk.ResolveFloorPoint(seed) ?? seed;
         var name  = AccessibilityStrings.CoordsName(mapX, mapY);
         Log.Info($"[Goto] {name} -> Welt {approx.Value.X:0.0}/{approx.Value.Z:0.0}, Boden {floor.Y:0.0}");
         _tolk.SpeakInterrupt(AccessibilityStrings.WalkingToCoords(mapX, mapY));
 
         // Fresh start every time: stop a running walk first, then head out.
         if (_autoWalk.IsActive) _autoWalk.StopQuiet();
-        _autoWalk.ToggleToPosition(floor, name, 2.5f);
+        // Pasted map coordinates have no height of their own.
+        _autoWalk.ToggleToPosition(floor, name, 2.5f, heightIsGuess: true);
     }
 
     /// <summary>Walks to the nearest gathering spot the active job can work
@@ -2899,9 +2944,16 @@ public sealed partial class Plugin : IDalamudPlugin
                 // the nearest live one, or tell the user where it lives.
                 TrackBestiaryMonster(bestiaryMonster);
             }
-            else switch (TryResolveMarkerDestination(out var pos, out var name, out var stop, out _, out var isTransition))
+            else switch (TryResolveMarkerDestination(out var pos, out var name, out var stop, out var heightIsGuess, out var isTransition))
             {
-                case MarkerResolve.Resolved: _autoWalk.ToggleToPosition(pos, name, stop, isTransition); break;
+                case MarkerResolve.Resolved:
+                    // Face the crystal, not the mesh point the walk stops on.
+                    Vector3? face = _navigation.SelectedQuestDestination == null
+                        && _navigation.SelectedPlaceDestination is { } selected
+                        ? _navigation.LoadedAetherytePosition(selected)
+                        : null;
+                    _autoWalk.ToggleToPosition(pos, name, stop, isTransition, face, heightIsGuess);
+                    break;
                 case MarkerResolve.None:     _autoWalk.Toggle();                          break;
                 case MarkerResolve.Failed:   break; // reason already announced
             }
@@ -3534,17 +3586,29 @@ public sealed partial class Plugin : IDalamudPlugin
             // disconnected patch, then the walk ends a few metres short (log
             // 2026-09-09 20:43: "Die Gabe der Unsterblichkeit", shortfall 3,9 m
             // at stopRange 1; flight ended "Noch 3 Meter nach Norden").
-            position = _autoWalk.ResolveReachablePoint(quest.Position)
-                       ?? _autoWalk.ResolveFloorPoint(quest.Position)
-                       ?? quest.Position;
+            // A QuestTrigger carries the Level-sheet height. When the reachable
+            // mesh point is another storey, keep that height. Snapping it onto
+            // the floor above made Numpad 3 say the trigger was reached
+            // (territory 397, 2026-10-22). Map pins stay a height guess.
+            var reachable = _autoWalk.ResolveReachablePoint(quest.Position);
+            var trigger = quest.Role == QuestMarkerRole.QuestTrigger;
+            // An object-linked marker has the object's height. Replacing it with
+            // the nearest mesh point walked Moglin five metres down the slope
+            // (territory 400, 2026-10-31). The game then said the NPC was too high.
+            var keepHeight = trigger || quest.TargetBaseId != 0;
+            position = keepHeight
+                ? FloorGap.KeepRealHeight(quest.Position, reachable)
+                : reachable
+                  ?? _autoWalk.ResolveFloorPoint(quest.Position)
+                  ?? quest.Position;
             name = quest.QuestName;
-            heightIsGuess = true;
+            heightIsGuess = !keepHeight;
             // Aim near the centre, not the rim (rim = Radius left the player
             // outside the trigger). Pure PlaceStop (~1 m) never "arrives" when
             // the mesh stops ~4 m short of a large map pin. For map goal circles
             // allow up to 5 m. EventRange walk-ins (QuestTrigger, ~5 m radius)
             // keep the tight stop so the player actually enters the small volume.
-            stopRange = quest.Role == QuestMarkerRole.QuestTrigger
+            stopRange = trigger
                 ? _config.AutoWalkPlaceStopRange
                 : quest.Radius > 0f
                     ? MathF.Max(_config.AutoWalkPlaceStopRange, MathF.Min(5f, quest.Radius))
@@ -3586,7 +3650,12 @@ public sealed partial class Plugin : IDalamudPlugin
                 ? _zoneBorders.FindBorderPoint(place.TargetMapId, ObjectTable.LocalPlayer?.Position ?? place.Position,
                                                _autoWalk.ProbeReachable)
                 : null;
-            var approach = borderPoint ?? place.Position with { Y = playerY };
+            // A loaded crystal keeps its own height. Overwriting Y with the
+            // player's height searches the roof when the icon is not the crystal
+            // (Moglingen, territory 400, 2026-10-31: icon 14.2 m off, Y 0
+            // snapped to a ledge at 11.5).
+            var crystal = _navigation.LoadedAetherytePosition(place);
+            var approach = PlaceDestination.WalkSeed(place.Position, crystal, borderPoint, playerY);
 
             var floor   = place.IsWaterSpot
                 ? (_autoWalk.ResolveNearestBank(place.Position with { Y = playerY })
@@ -4055,17 +4124,23 @@ public sealed partial class Plugin : IDalamudPlugin
             // disconnected patch, then the walk ends a few metres short (log
             // 2026-09-09 20:43: "Die Gabe der Unsterblichkeit", shortfall 3,9 m
             // at stopRange 1; flight ended "Noch 3 Meter nach Norden").
-            position = ReachablePoint(quest.Position)
-                       ?? FloorPoint(quest.Position)
-                       ?? quest.Position;
+            // Readout does not ask the mesh. A QuestTrigger still has a real
+            // Level-sheet height, so Numpad 5 names that height. Map pins stay
+            // a guess: their Y is not a floor.
+            var trigger = quest.Role == QuestMarkerRole.QuestTrigger;
+            var reached = ReachablePoint(quest.Position);
+            var keepHeight = trigger || quest.TargetBaseId != 0;
+            position = keepHeight
+                ? FloorGap.KeepRealHeight(quest.Position, reached)
+                : reached ?? FloorPoint(quest.Position) ?? quest.Position;
             name = quest.QuestName;
-            heightIsGuess = true;
+            heightIsGuess = !keepHeight;
             // Aim near the centre, not the rim (rim = Radius left the player
             // outside the trigger). Pure PlaceStop (~1 m) never "arrives" when
             // the mesh stops ~4 m short of a large map pin. For map goal circles
             // allow up to 5 m. EventRange walk-ins (QuestTrigger, ~5 m radius)
             // keep the tight stop so the player actually enters the small volume.
-            stopRange = quest.Role == QuestMarkerRole.QuestTrigger
+            stopRange = trigger
                 ? _config.AutoWalkPlaceStopRange
                 : quest.Radius > 0f
                     ? MathF.Max(_config.AutoWalkPlaceStopRange, MathF.Min(5f, quest.Radius))
@@ -4107,7 +4182,10 @@ public sealed partial class Plugin : IDalamudPlugin
                 ? _zoneBorders.FindBorderPoint(place.TargetMapId, ObjectTable.LocalPlayer?.Position ?? place.Position,
                                                _autoWalk.ProbeReachable)
                 : null;
-            var approach = borderPoint ?? place.Position with { Y = playerY };
+            // Same seed as the walk: the loaded crystal, not the map icon.
+            // Numpad 5 still speaks only the flat distance (heightIsGuess).
+            var crystal = _navigation.LoadedAetherytePosition(place);
+            var approach = PlaceDestination.WalkSeed(place.Position, crystal, borderPoint, playerY);
 
             var floor   = forReadout ? (Vector3?)approach
                 : place.IsWaterSpot

@@ -11,7 +11,8 @@ namespace FF14Accessibility.Services;
 /// </summary>
 /// <param name="MapX">Player-facing map coordinate, the same numbers a wiki shows.</param>
 /// <param name="MapY">Player-facing map coordinate.</param>
-/// <param name="WorldZ">World Z from the list, kept only to check the map conversion.</param>
+/// <param name="WorldZ">World Z from the list, kept only to check the map conversion.
+/// NaN for the bundled Teamcraft points, which carry no world Z.</param>
 public readonly record struct HuntSpawnPoint(float MapX, float MapY, float WorldZ);
 
 /// <summary>
@@ -34,11 +35,33 @@ public readonly record struct HuntSpawnPoint(float MapX, float MapY, float World
 /// is undocumented, so those rows are dropped. The sentinel
 /// <c>21.48;21.48</c> with a negative Z is a placeholder, not a camp.
 /// </para>
+///
+/// <para>
+/// SECOND SOURCE, bundled: <c>Resources/HuntSpawnsTeamcraft.csv</c>, the FFXIV
+/// Teamcraft monster positions (MIT) reduced to hunting-log monsters by
+/// <c>tools/hunt-spawn-teamcraft</c>. Measured offline 2026-11-13 over all
+/// 368 hunting-log monster/zone pairs: the downloaded list covers 326,
+/// Teamcraft adds 17 more (among them Kolibri and Karpfenkröte in Östliches
+/// La Noscea, which the player walked by area search that morning), 25 stay
+/// uncovered and keep the area search. The downloaded list wins wherever it
+/// has a row, so nothing that worked before changes; Teamcraft only fills
+/// gaps - and carries every hunt on its own when the download is unavailable.
+/// </para>
 /// </summary>
 public sealed class HuntSpawnCatalog
 {
     public const string FolderName = "HuntSpawns";
     public const string FileName = "MobSpawn.csv";
+
+    /// <summary>Manifest name of the bundled Teamcraft list.</summary>
+    public const string BundledResource = "FF14Accessibility.Resources.HuntSpawnsTeamcraft.csv";
+
+    /// <summary>Teamcraft points by (BNpcName, territory). Kept apart from the
+    /// downloaded index so a reload of the download never drops them.</summary>
+    private Dictionary<(uint NameId, uint TerritoryId), List<HuntSpawnPoint>> _fallback = new();
+
+    /// <summary>Points in the bundled Teamcraft list.</summary>
+    public int FallbackPointCount { get; private set; }
 
     /// <summary>Pinned file measured 2026-10-08. The hash 138b2e1a… is the
     /// blob of MobSpawn.csv, not a commit, and raw.githubusercontent answers
@@ -134,11 +157,63 @@ public sealed class HuntSpawnCatalog
     }
 
     /// <summary>Points for this monster in this territory. A dungeon copy of the
-    /// same name in another territory is a different key.</summary>
+    /// same name in another territory is a different key. The downloaded list
+    /// wins; the bundled Teamcraft list answers only where it has nothing.</summary>
     public IReadOnlyList<HuntSpawnPoint> Find(uint bnpcNameId, uint territoryId)
+        => FindWithSource(bnpcNameId, territoryId).Points;
+
+    /// <summary>Same as <see cref="Find"/>, plus which list answered, for the
+    /// log: "Download", "Teamcraft" or empty when neither knows the monster.</summary>
+    public (IReadOnlyList<HuntSpawnPoint> Points, string Source) FindWithSource(uint bnpcNameId, uint territoryId)
     {
-        if (bnpcNameId == 0 || territoryId == 0) return None;
-        return _index.TryGetValue((bnpcNameId, territoryId), out var list) ? list : None;
+        if (bnpcNameId == 0 || territoryId == 0) return (None, string.Empty);
+        if (_index.TryGetValue((bnpcNameId, territoryId), out var list)) return (list, "Download");
+        if (_fallback.TryGetValue((bnpcNameId, territoryId), out list)) return (list, "Teamcraft");
+        return (None, string.Empty);
+    }
+
+    /// <summary>Reads the Teamcraft list compiled into the plugin. Empty string
+    /// when the resource is missing - a build error, which the caller logs.</summary>
+    public static string ReadBundledTeamcraft()
+    {
+        using var stream = typeof(HuntSpawnCatalog).Assembly.GetManifestResourceStream(BundledResource);
+        if (stream == null) return string.Empty;
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
+    /// <summary>
+    /// Loads the Teamcraft list as the fallback source. Columns, written by
+    /// tools/hunt-spawn-teamcraft: BNpcNameId, TerritoryTypeId, MapId, MapX,
+    /// MapY. Lines starting with '#' are the source and licence header.
+    /// Returns the number of points kept.
+    /// </summary>
+    public int LoadFallback(string csv)
+    {
+        var index = new Dictionary<(uint, uint), List<HuntSpawnPoint>>();
+        var count = 0;
+        foreach (var raw in csv.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || line[0] == '#') continue;
+
+            var cols = line.Split(',');
+            if (cols.Length < 5) continue;
+            if (!uint.TryParse(cols[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var nameId)
+                || !uint.TryParse(cols[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var territory)
+                || !float.TryParse(cols[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var mapX)
+                || !float.TryParse(cols[4], NumberStyles.Float, CultureInfo.InvariantCulture, out var mapY))
+                continue;   // header row and anything malformed
+
+            if (!index.TryGetValue((nameId, territory), out var list))
+                index[(nameId, territory)] = list = new List<HuntSpawnPoint>();
+            list.Add(new HuntSpawnPoint(mapX, mapY, float.NaN));
+            count++;
+        }
+
+        _fallback = index;
+        FallbackPointCount = count;
+        return count;
     }
 
     /// <summary>

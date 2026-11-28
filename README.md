@@ -7,6 +7,16 @@ Spieler** zugänglich macht: Menüs, Dialoge, Quests, Navigation, Inventar,
 Kampf und Aktionsleisten werden per Screenreader (NVDA) vorgelesen und mit
 Tönen unterstützt — inklusive Braillezeile und automatischem Laufen.
 
+## Neu in 6.08.145
+
+Update im Spiel: Optionsmenü, Aktualisierung, Nach Aktualisierung suchen.
+Gesprochene Version 6.08.145. Der Installer bleibt 1.2.2.
+
+Neuer Klangsatz: jeder Ton hat ein eigenes Instrument (Einstellungen,
+Klangsatz, Neu oder Klassisch). Der Auto-Lauf sagt sofort, wenn es keinen Weg
+gibt, und nimmt vermessene Brücken auch als Kette.
+[Ausführlich](docs/releases/6.08.145.md).
+
 ## Neu in 6.08.129
 
 Update im Spiel: Optionsmenü, Aktualisierung, Nach Aktualisierung suchen.

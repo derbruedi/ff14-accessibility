@@ -3762,6 +3762,12 @@ public sealed partial class UIReaderService : IDisposable
     private bool _shopRowItemActive;
     private uint _shopRowPrice;
 
+    // JournalRewardItem choice rows print the item name as text. The icon
+    // resolver misses them (log 2026-10-31 16:02: weapons spoken as the bare
+    // name, no Item-Slot line). The stat line is attached from that name, and
+    // the flag stays up so the description dwell can follow on later frames.
+    private bool _questRewardItemActive;
+
     // Zuletzt angesagter Bestand, damit die Zahl nur bei echter Aenderung kommt
     // (neue Waehrung oder nach einem Tausch) und nicht bei jedem Blaettern.
     private uint _spokenCurrencyId;
@@ -3949,6 +3955,7 @@ public sealed partial class UIReaderService : IDisposable
             // laeuft, wenn eine spezialisierte Leseregel weiter unten aussteigt.
             ProbeFocusContext(node);
 #endif
+            _questRewardItemActive = false;
             _lastFocusedItemName = ResolveFocusedItemName(node);
             // The item detail agent is live but still a frame behind the cursor.
             // Leaving _lastFocusedNodePtr untouched makes the next frame resolve
@@ -4314,7 +4321,7 @@ public sealed partial class UIReaderService : IDisposable
         // announcement must not trigger an item description underneath it, and
         // _itemDwellArmed additionally requires that the name was not swallowed by
         // one of the suppressions further down (quest-reward auto-cycling).
-        HandleItemDescriptionDwell((itemBranchActive || _shopRowItemActive) && _itemDwellArmed);
+        HandleItemDescriptionDwell((itemBranchActive || _shopRowItemActive || _questRewardItemActive) && _itemDwellArmed);
 
         // Deferred help text of a duty-finder setting - same reason it runs
         // before the dedup return as the two dwells above.
@@ -4524,11 +4531,13 @@ public sealed partial class UIReaderService : IDisposable
             // Item-Slot-Texte tragen die Gear-Info schon (ResolveFocusedItemName);
             // rohe Fokus-Texte (Laden-Zeilen) bekommen sie hier angehaengt.
             if (string.IsNullOrEmpty(_lastFocusedItemName)) text = AppendShopGearInfo(text);
+            text = AppendQuestRewardStats(node, text);
             text = AppendShopQuantityHint(node, text);
             // The name is going out now, so the description dwell may follow it.
             // A shop row counts as well: its name comes from the row text, not
             // from an icon slot, but it is just as much an item name.
-            _itemDwellArmed = itemBranchActive || _shopRowItemActive;
+            // A named quest-reward choice is the same kind of item name.
+            _itemDwellArmed = itemBranchActive || _shopRowItemActive || _questRewardItemActive;
             // A tab switch that moved the cursor here: the tab name goes first
             // in the same line, so neither cuts the other off (AnnounceTab).
             text = TakeTabPrefix(node, text);
@@ -5702,6 +5711,38 @@ public sealed partial class UIReaderService : IDisposable
         _spokenCurrencyCount = owned;
         _log.Info($"[Shop] Bestand Währung {currency.Id}: {owned}.");
         return text + AccessibilityStrings.ShopOwned(owned);
+    }
+
+    /// <summary>
+    /// Quest-reward choices on JournalResult carry the item name only as a
+    /// tooltip on the collision node (dump 2026-10-31 16:16: tip="Titan-Bastardschwert",
+    /// no Item-Slot line, speech was the bare name). The icon picture is set,
+    /// but the icon id does not resolve, so <see cref="GearInfoService.DescribeGear"/>
+    /// never ran. An unambiguous sheet name gets the same stat line as an
+    /// inventory slot. Buttons such as "Abschließen" are not item names and
+    /// stay unchanged. JournalRewardItem keeps the same rule.
+    /// </summary>
+    private unsafe string AppendQuestRewardStats(AtkResNode* node, string text)
+    {
+        if (!QuestRewardSpeech.NameNeedsStats(FindAddonNameForNode(node), !string.IsNullOrEmpty(_lastFocusedItemName)))
+            return text;
+        if (string.IsNullOrEmpty(text)) return text;
+
+        var name = TolkService.Sanitize(text).Trim();
+        var itemId = _inventory.ResolveItemIdByName(name);
+        if (itemId == 0) return text;
+
+        _lastFocusedItemId = itemId;
+        _questRewardItemActive = true;
+        var spoken = QuestRewardSpeech.WithStats(
+            name,
+            _inventory.ResolveItemLabel(itemId),
+            _gearInfo.DescribeItemBasics(itemId),
+            _gearInfo.DescribeGear(itemId),
+            _gearInfo.DescribeOwnClasses(itemId),
+            _inventory.IsAnyCopyRegisteredToGearset(itemId) ? AccessibilityStrings.InGearsetShort : string.Empty);
+        _log.Info($"[Quest] Belohnung Werte id={itemId} '{spoken}'");
+        return spoken;
     }
 
     /// <summary>Appends "Stufe X, tragbar/nicht tragbar" to a spoken text while a

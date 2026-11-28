@@ -25,16 +25,36 @@ namespace FF14Accessibility.Services;
 public sealed class AoeWarningService : IDisposable
 {
     private readonly Configuration _config;
+    private readonly GennySounds _sounds;
     private readonly IPluginLog _log;
 
     private WaveOutEvent? _output;
     private AoeAlarmSampleProvider? _provider;
     private bool _active;
 
-    public AoeWarningService(Configuration config, IPluginLog log)
+    public AoeWarningService(Configuration config, GennySounds sounds, IPluginLog log)
     {
         _config = config;
+        _sounds = sounds;
         _log = log;
+    }
+
+    /// <summary>
+    /// The "Neu" loop for a tone choice, or null for the classic synthesis. Every
+    /// choice keeps its character - bright, soft, deep, swelling - on its own
+    /// instrument (organ, warm pad, cello, choir); the swelling one has its swell
+    /// rendered into the loop.
+    /// </summary>
+    private float[]? LoopFor(AoeWarnTone tone)
+    {
+        if (_config.SoundSet != SoundSet.Genny) return null;
+        return _sounds.Clip(tone switch
+        {
+            AoeWarnTone.Bright => "aoe_bright",
+            AoeWarnTone.Deep   => "aoe_deep",
+            AoeWarnTone.Wave   => "aoe_wave",
+            _                  => "aoe_soft",
+        });
     }
 
     /// <summary>
@@ -93,6 +113,7 @@ public sealed class AoeWarningService : IDisposable
         if (_config.AoeWarnVolume <= 0f) return false;
 
         _provider.Tone = tone;
+        _provider.Loop = LoopFor(tone);
         _provider.Volume = _config.AoeWarnVolume;
         _provider.StartPreview();
         _log.Info($"[AoE] Warnton-Probe: {tone}");
@@ -105,6 +126,7 @@ public sealed class AoeWarningService : IDisposable
         // does not leave the danger tone playing over another application.
         provider.Volume = GameWindowFocus.IsActive ? _config.AoeWarnVolume : 0f;
         provider.Tone   = _config.AoeWarnSound;
+        provider.Loop   = LoopFor(_config.AoeWarnSound);
     }
 
     private void EnsureStarted()
@@ -181,6 +203,10 @@ internal sealed class AoeAlarmSampleProvider : ISampleProvider
     /// zugrundeliegende Typ int ist.</summary>
     public volatile AoeWarnTone Tone = AoeWarnTone.Soft;
 
+    /// <summary>Klangsatz "Neu": nahtlose Schleife statt der Synthese. Null = klassisch.</summary>
+    public volatile float[]? Loop;
+    private int _loopPos;
+
     // Restliche Samples der Menue-Probe. Vom Framework-Thread gesetzt, vom
     // Audio-Thread heruntergezaehlt. Der Wettlauf zwischen beiden kann die Probe
     // um einen Puffer verlaengern oder verkuerzen - mehr nicht, und dafuer
@@ -234,7 +260,16 @@ internal sealed class AoeAlarmSampleProvider : ISampleProvider
             else if (_gain > target) _gain = Math.Max(target, _gain - RampStep);
 
             var sample = 0f;
-            if (_gain > 0f)
+            var loop = Loop;
+            if (_gain > 0f && loop != null)
+            {
+                // The file is rendered as a seamless loop (genny "loop"), so
+                // wrapping the index is the whole job; the gain ramp above
+                // still fades it in and out.
+                if (_loopPos >= loop.Length) _loopPos = 0;
+                sample = loop[_loopPos++] * _gain * Volume;
+            }
+            else if (_gain > 0f)
             {
                 // Continuous phase accumulator: stays click-free across fades.
                 _phase += 2.0 * Math.PI * voice.Frequency / Rate;

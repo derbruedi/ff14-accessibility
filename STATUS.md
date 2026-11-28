@@ -11,6 +11,10 @@ Dalamud-Plugin für FF14 das blinden Spielern via NVDA/TOLK ermöglicht das Spie
 - **AutoDuty (Fremd-Plugin) — NIE committen, nie pushen, nie in latest.zip.**
   Nur lokal. Öffentlich ok: Routen-JSONs von GitHub (erdelf/AutoDuty) für
   DungeonPaths. Nicht das Plugin, keine Binaries, keine private Einrichtung.
+- **Questionable (Fremd-Plugin, 2026-10-23):** Nur lokal beim User.
+  Nie committen, nie pushen, nie in latest.zip oder repo.json.
+  Dialog- und Kampfautomatik nicht ins öffentliche Plugin übernehmen.
+  Vor jedem Push und Release prüfen.
 - **Craft-Kategorie (ab 2026-09-06):** Jobbezogene Rezepte (freigeschaltet,
   Materialien da), Numpad0 craftet. Nur lokal entwickeln — **erstmal nicht
   committen/pushen**, bis der User ausdrücklich freigibt. Öffentliches
@@ -27,6 +31,135 @@ Dalamud-Plugin für FF14 das blinden Spielern via NVDA/TOLK ermöglicht das Spie
   Lokal ok (User), **erstmal nicht ins Release** — weiter testen, erst
   nach ausdrücklicher Freigabe committen/pushen.
 
+## RELEASE v6.08.145 (2026-11-28)
+
+Öffentlich auf derbruedi/ff14-accessibility: alles bis hierher, OHNE BossMod-
+Tasten (Config/Plugin/Strings/BossModHotkeyTests) und OHNE Fernrohr-Automatik
+(SnipeAutoHandler, AccessibilityStrings.Snipe.cs, Plugin-Verdrahtung). Beide
+lokal wiederhergestellt, nicht committet. AUTHOR_NAVIGATION.json neu gepinnt
+(User: Autorenfassung ab v6.08.145). Test-Local 1192/1192. Installer 1.2.2
+unverändert aus v6.08.129. Andere Spieler sollen testen (User).
+
+## OFFENER TEST (2026-11-28): BRÜCKEN-KETTEN + QUEST-ZIELE VORAB PRÜFEN
+
+Beide Schritte gebaut, Debug deployt, 900 Regression- + 103 Navigation-Tests
+grün, **in-game ungetestet, nicht committet**. Vorher: Aimebert-Brücke im Spiel
+bestätigt (User: „super hat funktioniert“).
+
+Schritt 1 - Brücken-Ketten (`BridgePlanner.cs`, `MeshBridgeService`, `AutoWalkService`):
+- Brücken haben eine Richtung (`BothWays`); `Reach`/`FindCrossing` entfernt.
+- Auslöser nur noch der ehrliche Teilweg (`TryBridgePartialPath`) →
+  `Phase.Planning`: Breitensuche über Brücken-Richtungen (max. 4), „verbunden?“
+  per `vnavmesh.Nav.Pathfind` (neu in `NavmeshIpc.Pathfind`, Task pro Frame
+  gepollt, 10 s Abbruch). Seed-Vorprüfung in `Begin` entfernt (war auf
+  Vorsprüngen falsch, in Zonen ohne Seeds stumm).
+- `Begin(..., leg:)` läuft zur Brücke; nach jeder Querung nächste aus
+  `_remainingLegs`, dann Ziel. Ohne Kette: wie bisher `HandleUnbridgedShortPath`.
+- Neu in Gebiet 398 (gemessen + zoneprobe, nicht gelaufen): „Abstieg von
+  Aimeberts Felsvorsprung“ (667,5|-24,4|-328,4)→(672,8|-28,1|-329,0) Einbahn,
+  „Spalt unterhalb …“ (706,75|-39,3|-248,0)↔(706,75|-39,6|-243,4).
+  Gridania/Mor Dhona jetzt beidseitig (eben bzw. 0,75 m Stufe).
+- **Test:** vom Vorsprung Auto-Lauf zum nächsten Quest-NPC (849|-37,7|-39,6):
+  erwartet 2 Brücken-Ansagen, dann Ankunft. Und neu: Lauf zu Aimebert von unten
+  (muss weiter klappen). Log-Zeilen `[Bruecke] Planer:` zeigen jede Abfrage.
+
+Schritt 2 - `navmeshgaps --targets` (README dort):
+- Alle benannten NPCs/Objekte (Level Typ 8/45) eines Gebiets gegen die größte
+  Fläche. Dravanisches Vorland: 501 Ziele, 36 abgeschnitten, darunter Aimebert
+  (Gegenprobe ok). Liste noch NICHT abgearbeitet - jede Stelle braucht
+  zoneprobe + eigene Messung, viele sind Flugziele (Drachen auf Felsen, 83 m hoch).
+- Nächster Schritt: für Zonen, in denen der User questet, `--targets` laufen
+  lassen und die erreichbar wirkenden Stellen (kleine Lücke/Stufe) als Brücke
+  messen.
+
+Regeln: Questionable-Daten NIE kopieren (All Rights Reserved, CLAUDE.md) - nur
+als Hinweis, wo gesucht wird; Zahlen immer selbst messen.
+
+## OFFENER TEST (2026-11-28): KLANGSATZ „NEU“ (GENNY)
+
+Gebaut, Debug deployt, 900 Regression- (inkl. 11 neue `GennySoundsTests`) +
+103 Navigation-Tests grün, **in-game ungehört, nicht committet, nicht released**.
+- Wunsch: Mod-Töne mit genny (github.com/ogomez92/genny) so ersetzen, dass sie
+  nicht alle gleich klingen. Umfang laut User: alles außer Sprache, wählbar,
+  mit veröffentlichen (User weiß: genny-Repo hat keine Lizenzdatei).
+- 42 WAVs in `FF14Accessibility/assets/sounds`, Rezept
+  `tools/genny-sounds/build_sounds.py` (genny lokal in `tools/_genny` +
+  `tools/_genny_venv`, beides in `.git/info/exclude`, nicht committen).
+- Jeder Ton eigenes Instrument: Peil-Ton je Zielart (Pauke, gedämpfte Gitarre,
+  Cembalo, Steeldrum, Gitarre, Vibraphon, Kalimba, Marimba, Glas), Wegpunkt
+  Glockenspiel, Ankunft Celesta, Fähigkeit bereit Glocke, Einrasten Klick,
+  Anstoßen Cajon, Stufe/Abgrund Sprung/Wusch, Lage Steel-Tongue, Job-Leiste je
+  Rolle (Pizzicato, Koto, Spieluhr, Harfe), HP Okarina, MP E-Piano, AoE Orgel/
+  Pad/Cello/Chor. Tonhöhe, Richtung, Gleiten, Puls bleiben als Information.
+- Menü: Einstellungen → Klangsatz (Neu / Klassisch), Standard Neu.
+  `scripts/Local-Common.ps1` prüft jetzt 42 Klangdateien im Paket.
+- **Test:** Klangsatz umschalten (Probe = Ankunftston), Peil-Ton auf Gegner/NPC/
+  Übergang, Job-Leisten- und Lage-Vorschau im Menü, AoE-Klang-Vorschau, HP/MP.
+  Lautstärken der Regler gegen den alten Satz vergleichen.
+
+## OFFENER TEST (2026-11-28): AUTO-LAUF OHNE NETZVERBINDUNG (AIMEBERT)
+
+Gebaut, Debug deployt, 103 Navigation- + 889 Regression-Tests grün,
+**in-game ungetestet, nicht committet, nicht released**.
+- Anlass: Quest „Der Retter der Chocobos“ (Dravanische Vorlande), Aimebert
+  steht 16 m über dem Spieler; vnavmesh-Teilweg endete am Start, die Mod sagte
+  trotzdem „8 Meter nach Osten, 16 Meter aufwärts“ und schob 4 s gegen die Kante.
+- Neu (`AutoWalkService`): Teilweg ohne Annäherung (< 3 m) → sofort „Kein Weg
+  zu …: das Wegenetz verbindet deinen Standort nicht mit dem Ziel“ + Richtung +
+  Höhe + Spur-Tasten-Hinweis (Strg+Umschalt+F6). Lohnender Teilweg → Vorschau
+  ohne den angehängten Zielsprung + „der Weg endet X Meter davor“. Jede
+  Netzende-Ansage nennt die Spur-Taste, solange hier keine Spur existiert.
+  Log `[Bruecke] Diagnose:` sagt, ob das Ziel auf einer Netzinsel oder neben
+  dem Netz steht.
+- Befund (ilspycmd): vnavmesh-Suche hat keine Knotengrenze → Teilweg heißt
+  „keine Verbindung im Netz“, nicht „Suche abgebrochen“ (docs/game-api.md).
+- **Test:** an Aimebert Auto-Lauf starten → sofortige neue Ansage, im Log die
+  Diagnose-Zeile. Danach einen normalen Lauf prüfen (Vorschau unverändert).
+- NACHTRAG (gleicher Tag): Brücke „Abstieg zu Aimeberts Felsvorsprung“ in
+  `MeshBridgeService` (Gebiet 398), selbst vermessen mit navmeshgaps
+  (Werkzeug gegen vnavmesh 1.2.3.15+ neu gebaut) + zoneprobe: 3,75 m Absatz
+  nach unten bei (681|-20|-324,5), nur Fels, kein Geländer. Einbahn. Hinweis,
+  wo zu suchen ist, kam aus Questionables Route — deren Daten NICHT kopiert.
+  **Test:** Auto-Lauf zu Aimebert von überall in der Zone → erst zum Brückenkopf
+  (681|-19,7|-327), Ansage Brücke, Sprung runter, dann zu Aimebert.
+- Erster Test 11:04 (Log): Brücke genommen, aber drei Fehler, alle behoben:
+  Spur-Ende galt schon im Fall (jetzt nur auf Höhe des Endpunkts); Vorprüfung
+  schickte vom Vorsprung zurück zur Brücke (Seeds-Erreichbarkeit gilt jetzt nur,
+  wenn der Spieler selbst seed-erreichbar steht); Wohngebiet-Hinweis kam
+  außerhalb von Wohngebieten (jetzt `CurrentTerritory != null`). Neu testen.
+
+## OFFENER TEST (2026-11-13): JAGDZIELE MIT TEAMCRAFT-STANDORTEN
+
+Gebaut, Debug deployt, Unit-Tests grün, **in-game ungetestet, nicht released**.
+- Neue mitgelieferte Liste `Resources/HuntSpawnsTeamcraft.csv` (Teamcraft
+  `monsters.json`, MIT, gepinnt auf `ca634a2`), erzeugt mit
+  `tools/hunt-spawn-teamcraft`. Hinweis in `THIRD-PARTY-NOTICES.md`.
+- Reihenfolge: heruntergeladene LuminaSupplemental-Liste zuerst, Teamcraft nur
+  wo die nichts hat, sonst Gebietssuche wie bisher.
+- Offline gemessen über alle 368 Monster/Zonen-Paare des Jagdtagebuchs:
+  Download 326, Teamcraft +17, 25 ohne Standort (meist Dungeon-Gegner der
+  Gesellschaften, dazu Morbol, Coeurl, Spriggan, Mandragora, Schaudermilbe).
+- Teamcraft-Punkte liegen im Median 1,5 Karteneinheiten (rund 75 m) vom
+  nächsten Download-Punkt, 90 % unter 3 Einheiten.
+- **Test:** Hermetiker Rang 4 → Kolibri und Karpfenkröte (Östliches La Noscea)
+  im Browser wählen. Erwartet: Ansage „Standort 1 von …“ statt „Suchpunkt 1
+  von 23/17“, Log `[Jagd] 'Kolibri' N Standorte (Teamcraft)`. Beim Laden muss
+  `[Jagd] 3721 mitgelieferte Teamcraft-Standorte geladen.` stehen.
+
+## OFFENER TEST (2026-11-11): AUTO-LAUF „SCHON AM ZIEL“ BEI KARTENORTEN
+- Fehler: Numpad 3 zu „Sonnenwind“ (Westliches Thanalan, 568 m) sagte
+  achtmal „schon am Ziel“ / Stockwerk-Meldung, Log `dist=0,0`.
+- Ursache: `TryApproachOnThisFloor` (Stockwerk-Logik, lokal neu) griff bei
+  GERATENER Kartenhöhe (30,8 gegen Spieler 45,0) und fiel ohne Laufpunkt auf
+  die eigene Spielerposition zurück.
+- Fix: `heightIsGuess` wird von `TryResolveMarkerDestination` und dem
+  Koordinaten-Lauf an `ToggleToPosition` durchgereicht; geratene Höhe
+  überspringt die Stockwerk-Logik. Ohne Laufpunkt auf der eigenen Ebene gibt
+  sie jetzt `false` zurück (normaler Lauf) statt Spielerposition.
+- Gebaut (Debug), 100 Navigation-Tests grün. In-game ungetestet:
+  Sonnenwind + weitere Kartenorte; Gegenprobe Quest-Trigger auf anderem
+  Stockwerk (Territorium 397) muss weiter die Stockwerk-Ansage bringen.
+
 ## STAND JETZT (2026-10-17): RELEASE v6.08.129
 
 >>> VERSION: gesprochen / Tag 6.08.129; repo.json 6.08.129.0.
@@ -36,9 +169,9 @@ Dalamud-Plugin für FF14 das blinden Spielern via NVDA/TOLK ermöglicht das Spie
     SummonTimer und AttunementCount beide 0 sind. „alle drei bereit“ entfällt.
     Ätherfluss, Karfunkel-Namen und drei Sen bleiben.
 
->>> NIE IM RELEASE: BossMod, AutoDuty-Plugin, AccessibleVendorSell,
-    Craft-Kategorie, Mahjong-WIP, BossMod Minus/Alt+Minus,
-    Arsenal→Inventar (Strg+Alt+F7).
+>>> NIE IM RELEASE: BossMod, AutoDuty-Plugin, Questionable,
+    AccessibleVendorSell, Craft-Kategorie, Mahjong-WIP,
+    BossMod Minus/Alt+Minus, Arsenal→Inventar (Strg+Alt+F7).
 
 >>> UPDATE: Optionsmenü → Aktualisierung → Nach Aktualisierung suchen.
 
@@ -60,9 +193,9 @@ Dalamud-Plugin für FF14 das blinden Spielern via NVDA/TOLK ermöglicht das Spie
     Standort und Stockwerk, Windäther, Bodenziel, Quest-Objekte und Verfolgungsziel,
     Stolperville als Ton ohne eigenen Lauf, stummes Wegenetz ohne Spielfigur.
 
->>> NIE IM RELEASE: BossMod, AutoDuty-Plugin, AccessibleVendorSell,
-    Craft-Kategorie, Mahjong-WIP, BossMod Minus/Alt+Minus,
-    Arsenal→Inventar (Strg+Alt+F7).
+>>> NIE IM RELEASE: BossMod, AutoDuty-Plugin, Questionable,
+    AccessibleVendorSell, Craft-Kategorie, Mahjong-WIP,
+    BossMod Minus/Alt+Minus, Arsenal→Inventar (Strg+Alt+F7).
 
 >>> UPDATE: Optionsmenü → Aktualisierung → Nach Aktualisierung suchen.
 

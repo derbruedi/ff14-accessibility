@@ -77,6 +77,21 @@ telling the player how the group member is doing. Re-synthesising the numbers
 and pitching them here was tried first and rejected - the phase vocoder smeared
 the consonants until the numbers were hard to tell apart.
 
+### genny - the "Neu" sound set
+
+- Files: `assets/sounds/*.wav` (42 files: walk and movement cues, beacon
+  voices, gauge, HP/MP, position and AoE alarm sounds)
+- Origin: rendered for this plugin with **genny**, a procedural sound generator
+  by ogomez92. genny synthesises every sound itself (no recorded samples), and
+  only its rendered output is shipped - none of genny's code.
+- Recipe: `tools/genny-sounds/build_sounds.py` (and the `sounds.json` it
+  writes). Running it again reproduces the files.
+- Source: <https://github.com/ogomez92/genny>
+- Licence: when the files were made (2026-11-28) the genny repository had no
+  licence file. Shipping the rendered sounds was decided by the plugin author
+  knowing this. The classic synthesized sounds stay selectable in the options
+  menu ("Klangsatz").
+
 ### NVDA Controller Client
 
 - Files: `nvdaControllerClient64.dll`
@@ -156,6 +171,40 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### FFXIV Teamcraft monster positions
+
+- Embedded resource: `FF14Accessibility.Resources.HuntSpawnsTeamcraft.csv`
+- Source: <https://github.com/ffxiv-teamcraft/ffxiv-teamcraft>, file
+  `libs/data/src/lib/json/monsters.json` at revision
+  `ca634a20561a1178fea3eb948be82e8fcccb8e2e`.
+- Reduced to the monsters the hunting log asks for, FATE spawns dropped, by
+  `tools/hunt-spawn-teamcraft`.
+- Licence: MIT
+
+```
+MIT License
+
+Copyright (c) 2017 Flavien Normand
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ---

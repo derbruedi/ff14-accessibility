@@ -674,6 +674,47 @@ Dalamud-Log vom 2026-08-10.
    ist nicht sie festgesteckt, sondern das begehbare Netz endet dort. V5.79 sagt
    das so an, statt „festgesteckt" zu behaupten.
 
+   STAND 2026-11-28: beim User gibt es KEINE `pluginConfigs\vnavmesh.json` mehr
+   (nur `meshcache`), es gelten also die Standardwerte aus `Navmesh.Config`
+   (ilspycmd): `StopOnStuck = false`, `RetryOnStuck = true`, `StuckTimeoutMs = 500`,
+   `StuckTolerance = 0,05`, `CancelMoveOnUserInput = false`. Keine dieser
+   Einstellungen aendert, welche Wege das Netz kennt.
+
+4. **Automatisierungs-Plugins kennen die Wege NICHT aus vnavmesh**
+   (geprueft 2026-11-28 am Quellcode von Questionable, github.com/WigglyMuffin/
+   Questionable, Lizenz „All Rights Reserved" - Daten duerfen NICHT uebernommen
+   werden, siehe auch CLAUDE.md). Questionable fuehrt 3283 handgeschriebene
+   Quest-Wegdateien. Fuer Aimebert (Quest 1797 „The Hunter Becomes the Kweh",
+   NPC 1011932) laeuft es mit dem Netz nur bis (627,8|-26,1|-408,4), dann
+   `"DisableNavmesh": true` geradeaus ueber (643,6|-18,0|-409,5) und
+   (681,1|-23,9|-313,6) zum NPC - also von Norden, mit abgeschaltetem Netz.
+   Genau unsere Bruecken-/Spur-Idee, nur von deren Autoren je Quest von Hand
+   eingetragen. Vollstaendige IPC-Liste der installierten vnavmesh: kein Gate
+   ergaenzt oder aendert das Netz (`Nav.*`, `Query.Mesh.*`, `Path.*`,
+   `SimpleMove.*`, `Window.*`, `DTR.*`).
+
+   → Seit 2026-11-28 nutzt die Mod genau das: `BridgePlanner` fragt
+   „sind diese zwei Punkte verbunden?“ per `Nav.Pathfind` (vorletzter Wegpunkt
+   nahe am Ziel = verbunden) und sucht so Ketten aus gemessenen Brücken. Die
+   Seed-Abfrage `Query.Mesh.NearestPointReachable` taugt dafuer NICHT: sie
+   antwortet „von vnavmeshs Seeds aus erreichbar“, nicht „vom Spieler aus“ -
+   auf Aimeberts Vorsprung hiess deshalb auch der Nachbarpunkt „unerreichbar“.
+
+5. **Ein Teilweg heisst „keine Verbindung", nicht „Suche hat aufgegeben"**
+   (ilspycmd 2026-11-28, installierte vnavmesh.dll + DotRecast.Detour.dll).
+   `DtNavMeshQuery.FindPath` laeuft, bis die offene Liste leer ist; `DtNodePool`
+   hat KEINE Obergrenze (Dictionary + wachsende List). Einziger Fruehausstieg ist
+   `GoalRadiusHeuristic` (Stopp-Radius erreicht = Erfolg). Ein Teilergebnis heisst
+   also: Recast hat jede mit dem Start verbundene Flaeche abgesucht, keine fuehrt
+   zum Ziel. Lange Umwege findet vnavmesh, wenn sie im Netz liegen.
+   `PathfindMesh` rastet Start und Ziel mit 5 m / 5 m (`FindNearestMeshPoly`) ein.
+   → Log 2026-11-28 00:15, Aimebert (Dravanische Vorlande, Gebiet 398): Spieler
+   (679|-40|-268), NPC (686|-24|-269), Teilweg endet 0 m vom Start. Ab dann
+   beendet `AutoWalkService.HandleUnbridgedShortPath` so einen Lauf sofort mit
+   Hinweis auf die Spur-Taste, statt die Figur gegen die Kante zu schieben, und
+   `LogUnreachableDiagnosis` loggt, ob das Ziel auf einer Netzinsel oder neben
+   dem Netz steht.
+
 #### Warum das Wegenetz NICHT alle Wege kennt (Navmesh.NavmeshSettings, ilspycmd 2026-08-10)
 Haeufiges Missverstaendnis: das Netz ist keine von Square Enix mitgelieferte
 Wegkarte, sondern wird von vnavmesh selbst mit **Recast** aus der
@@ -1030,6 +1071,24 @@ Quelle: `FFXIVClientStructs.FFXIV.Client.Game.UI.Map` (Singleton,
   Das Wort Kartenpunkt gilt dafür nicht. Typ 9 bleibt Gegner. Unter
   51 solchen Auslösern liegt der Radius meist bei etwa 7 m, der größte
   gemessene Wert ist 60.
+
+### Kurze Kategorienliste in geschlossenen Instanzen (Sheets, 2026-10-20)
+
+Auftrag 65975 „Mut und Wahnsinn“ liegt in Territorium 239 (Tiefer Wald,
+Questkampf 9) und 240 (Nordwald, Questkampf 10). `TerritoryType.QuestBattle`
+ist dort gesetzt, `ContentFinderCondition.ContentType` ist 0. Alle 192
+Questkampf-Territorien sehen so aus: der Ortsname gleicht der offenen Welt,
+die Territoriums-Id nicht. Die Weltliste würde dort Jagd, FATEs, Angeln und
+Windäther anbieten.
+
+Dieselbe kurze Liste gilt zusätzlich, wenn `ContentFinderCondition.ContentType`
+eine geschlossene Pflicht ist: 2 Dungeon, 3 Gildengeheiß, 4 Prüfung, 5 Raid,
+7 Auftragskampf, 9 Schatzsuche, 27 Große Maskerade, 28 Fataler Raid,
+30 Variante oder Kriterium, 37 chaotischer Allianz-Raid.
+
+Nicht diese Liste: Inhaltsart 6 PvP, 16 und 23 Diadem, 19 Gold Saucer,
+21 Tiefes Gewölbe (eigener Satz), 26 Eureka, 29 Bozja-Feld, 38 Kreszentia.
+Offene Welt und Stadt haben keine ContentFinder-Zeile und keinen Questkampf.
 
 ### FALLE: `MapMarkerData.DataId` ist KEINE Objekt-Id (gemessen 2026-08-02)
 Das Feld sieht aus wie die Datensatz-Id des Ziel-Objekts, ist es aber nicht:
@@ -3610,3 +3669,25 @@ Installierte `FFXIVClientStructs.dll` vom 13.10.2026, ilspycmd, Typ `ActionManag
 - Der Mod schreibt bei Nummernblock 0 die Kennung des anvisierten Ziels in das
   Objektfeld und setzt das Cursorfeld auf falsch. Ohne Ziel schreibt er nichts.
   Nummernblock 0 wird nur geschluckt, solange `AreaTargetingActionId` nicht 0 ist.
+
+### Fernrohr-Minispiel „Snipe" (2026-11-27, Event „Der Pfad der Flammen")
+- Addons: `Snipe` (Hauptfenster, Text-Node id=7 = „Vergrößerung: N"), `SnipeTitle`,
+  `SnipeTodo`, `SnipeBg`. Belegt durch `dalamud.old.log` 2026-11-27 14:10:07.
+- Aufgabe laut Systemnachricht: an den Feuerwall heranzoomen und „mit der linken
+  Maustaste einen einzelnen Bereich auswählen". Abbrechen fragt „Den aktuellen
+  Modus verlassen?" (SelectString).
+- Spieldaten (Lumina-Dump offline 2026-11-27): Tabelle `Snipe`, eine Zeile pro Aufgabe.
+  `SnipeData[i].DataEventNPC` = Layout-Instanz-Ids der Ziele, `Objective0` = Titel,
+  `Hint0` = Hinweis, `LGBTargetMarker` = Layout-Id eines TargetMarkers.
+  Zeile 59 = „Suche nach Auffälligkeiten!" (Quest „Auf lodernder Erde", 70332), ein Ziel 10155408.
+- Die Ziel-Ids stehen in `bg/<Bg ohne /level/...>/level/planevent.lgb` des Gebiets.
+  Gebiet 145 (`ffxiv/wil_w1/fld/w1f3`): Ebene `SNP_QST_FesSxt101`, Instanz 10155408 =
+  EventNPC bei (433,20 | -64,43 | 194,55); TargetMarker 10155403 bei (405,27 | -33,69 | 168,64).
+- `SnipeCollision` hat nur Zeilen 1–90 mit unbenannten Spalten. Die Zahl
+  `SnipeData.Unknown0` (hier 124) ist also KEIN Zeilenverweis darauf. Bedeutung ungeklärt.
+- FFXIVClientStructs kennt keine Laufzeit-Struktur für Snipe (nur den Agent-Namen).
+- Dalamud `GameGui.WorldToScreen` (ilspycmd 2026-11-27) nutzt `Control.Instance()->ViewProjectionMatrix`
+  und `Device.Width/Height`, plus den ImGui-Viewport-Versatz. `Device.hWnd` liegt bei Offset 2520.
+- OFFEN, erst durch den Test zu klären: Ist die ViewProjectionMatrix im Snipe-Modus
+  die Fernrohr-Sicht, und prüft das Spiel den Treffer an der Mausposition?
+  Umsetzung zum Testen: `SnipeAutoHandler` (vorübergehend, NUR LOKAL, nicht im Release, Log-Präfix `[Snipe]`).

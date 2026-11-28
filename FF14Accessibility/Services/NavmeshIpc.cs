@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Threading.Tasks;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Ipc;
 using Dalamud.Plugin.Services;
@@ -34,6 +35,7 @@ public sealed class NavmeshIpc
     private readonly ICallGateSubscriber<Vector3, float, float, Vector3?> _nearestPoint;
     private readonly ICallGateSubscriber<Vector3, float, float, Vector3?> _nearestPointReachable;
     private readonly ICallGateSubscriber<Vector3, bool, float, Vector3?> _pointOnFloor;
+    private readonly ICallGateSubscriber<Vector3, Vector3, bool, Task<List<Vector3>>> _pathfind;
 
     /// <summary>True once any invoke has failed with the plugin absent, so callers
     /// can tell "vnavmesh is missing" from "vnavmesh says no".</summary>
@@ -60,6 +62,7 @@ public sealed class NavmeshIpc
         _nearestPoint          = pluginInterface.GetIpcSubscriber<Vector3, float, float, Vector3?>("vnavmesh.Query.Mesh.NearestPoint");
         _nearestPointReachable = pluginInterface.GetIpcSubscriber<Vector3, float, float, Vector3?>("vnavmesh.Query.Mesh.NearestPointReachable");
         _pointOnFloor          = pluginInterface.GetIpcSubscriber<Vector3, bool, float, Vector3?>("vnavmesh.Query.Mesh.PointOnFloor");
+        _pathfind              = pluginInterface.GetIpcSubscriber<Vector3, Vector3, bool, Task<List<Vector3>>>("vnavmesh.Nav.Pathfind");
     }
 
     private T Call<T>(ICallGateSubscriber<T> gate, T fallback, string what)
@@ -207,6 +210,33 @@ public sealed class NavmeshIpc
         {
             LastCallFailed = true;
             _log.Warning(ex, "[Nav] vnavmesh-IPC 'Path.Stop' fehlgeschlagen");
+        }
+    }
+
+    /// <summary>
+    /// A path QUERY on the walkable mesh, without moving the character:
+    /// <c>Nav.Pathfind</c> wraps <c>NavmeshManager.QueryPathBasic</c>, an async
+    /// method, so the gate hands back a Task (docs/game-api.md, "vnavmesh-IPC").
+    /// Poll <c>IsCompleted</c> per frame - never block on <c>.Result</c>. The Task
+    /// can fault when the mesh unloads (zone change). Null when vnavmesh is
+    /// absent or refused. The result follows <c>NavmeshQuery.PathfindMesh</c>:
+    /// the requested end is ALWAYS appended, so the second-to-last entry is where
+    /// the path really got to.
+    /// </summary>
+    public Task<List<Vector3>>? Pathfind(Vector3 from, Vector3 to)
+    {
+        if (!IsReady) return null;   // QueryPath throws without a loaded mesh
+        try
+        {
+            var task = _pathfind.InvokeFunc(from, to, false);
+            LastCallFailed = false;
+            return task;
+        }
+        catch (Exception ex)
+        {
+            LastCallFailed = true;
+            _log.Warning(ex, "[Nav] vnavmesh-IPC 'Nav.Pathfind' fehlgeschlagen");
+            return null;
         }
     }
 

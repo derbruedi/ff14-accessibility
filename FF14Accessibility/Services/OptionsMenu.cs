@@ -327,16 +327,18 @@ public sealed class OptionsMenu
     // ── Objekt-Browser-Kategorien ─────────────────────────────────
 
     /// <summary>
-    /// Welcher der beiden Kategoriensätze gerade gilt, und wohin er gespeichert
-    /// wird. In einem Tiefen Gewölbe ersetzt ein eigener, kürzerer Satz den
-    /// Weltsatz vollständig (siehe NavigationService) - dieselbe Liste für beide
-    /// hieße, dass Sortieren in der Welt die Gewölbe-Kategorien ans Ende schiebt,
-    /// die dort mit Absicht vorn stehen.
+    /// Welcher Kategoriensatz gerade gilt, und wohin er gespeichert wird.
+    /// Gewölbe, Instanz und Welt haben je eine eigene Liste. Dieselbe Liste
+    /// für alle hieße, dass Sortieren in der Welt die kurzen Sätze ans Ende schiebt.
     /// </summary>
     private (List<string> Order, List<string> Hidden, string SetName) ObjectLists()
-        => _nav.DeepCategorySetActive
-            ? (_config.DeepCategoryOrder,   _config.DeepCategoryHidden,   AccessibilityStrings.OrderSetDeepDungeon)
-            : (_config.ObjectCategoryOrder, _config.ObjectCategoryHidden, AccessibilityStrings.OrderSetWorld);
+    {
+        if (_nav.DeepCategorySetActive)
+            return (_config.DeepCategoryOrder, _config.DeepCategoryHidden, AccessibilityStrings.OrderSetDeepDungeon);
+        if (_nav.InstanceCategorySetActive)
+            return (_config.InstanceCategoryOrder, _config.InstanceCategoryHidden, AccessibilityStrings.OrderSetInstance);
+        return (_config.ObjectCategoryOrder, _config.ObjectCategoryHidden, AccessibilityStrings.OrderSetWorld);
+    }
 
     /// <summary>Die Sortier-Ebene der Objekt-Browser-Kategorien.</summary>
     private MenuLevel BuildObjectOrder()
@@ -1231,6 +1233,8 @@ public sealed class OptionsMenu
             // Dauergeraeuschquelle des Mods) und die Lautstaerke darunter. Der
             // Hotkey Strg+Umschalt+F9 macht dasselbe - er muss aber auch ohne
             // Tastenwissen erreichbar sein.
+            // Klangsatz zuerst: er gilt fuer jede Tonquelle darunter.
+            SoundSetChoice(),
             Toggle(AccessibilityStrings.OptTargetBeacon,     () => _config.TargetBeaconEnabled, v => _config.TargetBeaconEnabled = v),
             Volume(AccessibilityStrings.OptBeacon,           () => _config.BeaconVolume,        v => _config.BeaconVolume = v),
             Volume(AccessibilityStrings.OptRouteCues,        () => _config.RouteCueVolume,      v => _config.RouteCueVolume = v),
@@ -1748,6 +1752,60 @@ public sealed class OptionsMenu
         // den Lautstaerkestufen.
         level.Cursor = Array.IndexOf(AoeWarnTones.All, _config.AoeWarnSound);
         if (level.Cursor < 0) level.Cursor = 0;
+        return level;
+    }
+
+    /// <summary>
+    /// Die Zeile fuer den Klangsatz (Klassisch / Neu). Wie beim AoE-Klang wird die
+    /// Wahl sofort gesetzt und mit einem Ton quittiert - dem Ankunftston im
+    /// gewaehlten Satz -, die Zeile bleibt offen, damit man vergleichen kann.
+    /// </summary>
+    private MenuEntry SoundSetChoice() => new()
+    {
+        Label   = AccessibilityStrings.OptionChoice(
+                      AccessibilityStrings.OptSoundSet,
+                      AccessibilityStrings.SoundSetName(_config.SoundSet)),
+        Submenu = BuildSoundSetChoices,
+    };
+
+    private MenuLevel BuildSoundSetChoices()
+    {
+        var level = new MenuLevel
+        {
+            Title   = AccessibilityStrings.OptSoundSet,
+            Rebuild = BuildSoundSetChoices,
+        };
+
+        var sets = new[] { SoundSet.Genny, SoundSet.Classic };
+        foreach (var set in sets)
+        {
+            var choice = set;
+            level.Entries.Add(new MenuEntry
+            {
+                Label    = AccessibilityStrings.SoundSetName(choice),
+                StayOpen = true,
+                Activate = () =>
+                {
+                    _config.SoundSet = choice;
+                    Persist();
+                    _log.Info($"[Einstellungen] Klangsatz -> {choice}");
+
+                    // Neu gewaehlt, Dateien fehlen: das MUSS gesagt werden, sonst
+                    // klaenge die Probe klassisch und die Wahl wie nicht angekommen.
+                    if (choice == SoundSet.Genny && !_cue.SoundFilesAvailable)
+                    {
+                        _tolk.SpeakInterrupt(AccessibilityStrings.SoundSetMissing);
+                        return;
+                    }
+
+                    // Die Probe ist die Quittung (Begruendung bei BuildAoeToneChoices).
+                    if (!_cue.PlaySoundSetPreview())
+                        _tolk.SpeakInterrupt(AccessibilityStrings.SoundSetSet(AccessibilityStrings.SoundSetName(choice)));
+                },
+            });
+        }
+
+        level.Cursor = Math.Max(0, Array.IndexOf(sets, _config.SoundSet));
         return level;
     }
 

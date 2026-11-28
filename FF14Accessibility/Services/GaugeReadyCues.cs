@@ -339,6 +339,17 @@ public static class GaugeReadyCues
     };
 
     /// <summary>Rising two-note pair unique per cue id.</summary>
+    /// <summary>
+    /// The role section a cue sits in (the enum's own grouping: tanks, melee,
+    /// ranged/caster, healers + Summoner). The "Neu" sound set gives each role
+    /// its own instrument; the note pair stays the same in both sets.
+    /// </summary>
+    public static GaugeRole Role(GaugeReadyCueId id) =>
+        id < GaugeReadyCueId.Chakra     ? GaugeRole.Tank
+        : id < GaugeReadyCueId.SoulVoice ? GaugeRole.Melee
+        : id < GaugeReadyCueId.Lily      ? GaugeRole.Caster
+        : GaugeRole.Healer;
+
     public static (float Note1, float Note2) Notes(GaugeReadyCueId id)
     {
         var i = (int)id;

@@ -247,6 +247,7 @@ public sealed class AuthorNavigationTests
             Set("_targetName", "Цель");
             Set("_stopRange", 2.5f);
             Set("_usedTrails", new HashSet<string>());
+            Set("_remainingLegs", new Queue<BridgeLeg>());
             Set("_phase", Enum.Parse(typeof(AutoWalkService).GetNestedType("Phase", BindingFlags.NonPublic)!, phase));
         }
 

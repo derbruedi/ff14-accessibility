@@ -84,28 +84,68 @@ internal static class FacingService
 
         var dx = target.X - player.Position.X;
         var dz = target.Z - player.Position.Z;
-        if (Math.Abs(dx) < MinimumSeparation && Math.Abs(dz) < MinimumSeparation) return null;
-
-        var rotation = (float)Math.Atan2(dx, dz);
-        // Half a turn behind the character - see the DirH note in the class docs.
-        var dirH = Normalise(rotation - (float)Math.PI);
-
-        ((CSGameObject*)player.Address)->Rotation = rotation;
+        var flat = MathF.Sqrt(dx * dx + dz * dz);
+        if (flat < MinimumSeparation && MathF.Abs(target.Y - player.Position.Y) < MinimumSeparation)
+            return null;
 
         var camera     = CameraManager.Instance();
         var gameCamera = camera != null ? camera->Camera : null;
-        if (gameCamera != null) gameCamera->DirH = dirH;
 
-        _wantedRotation = rotation;
-        _wantedDirH     = dirH;
-        _turnedAt       = DateTime.UtcNow;
-        _verifyStage    = 0;
+        float? rotation = null;
+        if (flat >= MinimumSeparation)
+        {
+            rotation = (float)Math.Atan2(dx, dz);
+            // Half a turn behind the character - see the DirH note in the class docs.
+            var dirH = Normalise(rotation.Value - (float)Math.PI);
 
-        _log?.Info($"[Drehung] gesetzt: rot={rotation:F3} dirH={dirH:F3} " +
-                   $"kameraIndex={(camera != null ? camera->ActiveCameraIndex : -1)} " +
-                   $"kameraDa={(gameCamera != null)}");
+            ((CSGameObject*)player.Address)->Rotation = rotation.Value;
+            if (gameCamera != null) gameCamera->DirH = dirH;
+
+            _wantedRotation = rotation.Value;
+            _wantedDirH     = dirH;
+            _turnedAt       = DateTime.UtcNow;
+            _verifyStage    = 0;
+
+            _log?.Info($"[Drehung] gesetzt: rot={rotation.Value:F3} dirH={dirH:F3} " +
+                       $"kameraIndex={(camera != null ? camera->ActiveCameraIndex : -1)} " +
+                       $"kameraDa={(gameCamera != null)}");
+        }
+
+        if (gameCamera != null)
+        {
+            var pitch = PitchFor(player.Position, target, gameCamera->DirVMin, gameCamera->DirVMax);
+            // Camera.DirV: 0 is horizontal, positive looks up, negative looks down.
+            // Source: FFXIVClientStructs Camera.cs. A floating crystal (Moglingen,
+            // object Y -37.7, floor about -41, log 2026-10-31) sits above a level
+            // camera, and InteractWithObject then says the target cannot be seen.
+            if (pitch is { } dirV)
+            {
+                gameCamera->DirV = dirV;
+                _log?.Info($"[Drehung] Hoehe: dirV={dirV:F3} " +
+                           $"grenzen={gameCamera->DirVMin:F3}..{gameCamera->DirVMax:F3}");
+            }
+        }
 
         return rotation;
+    }
+
+    /// <summary>
+    /// Camera pitch that looks from <paramref name="from"/> toward
+    /// <paramref name="target"/>, or null when there is no direction.
+    /// Positive looks up. A small angle is kept: the camera should meet the
+    /// chosen point, not stay on the old tilt. Limits come from the live camera.
+    /// </summary>
+    internal static float? PitchFor(Vector3 from, Vector3 target, float min, float max)
+    {
+        var dx = target.X - from.X;
+        var dy = target.Y - from.Y;
+        var dz = target.Z - from.Z;
+        var flat = MathF.Sqrt(dx * dx + dz * dz);
+        if (flat < MinimumSeparation && MathF.Abs(dy) < MinimumSeparation) return null;
+        if (!(min < max)) return null;
+
+        var pitch = MathF.Atan2(dy, MathF.Max(flat, MinimumSeparation));
+        return Math.Clamp(pitch, min, max);
     }
 
     /// <summary>

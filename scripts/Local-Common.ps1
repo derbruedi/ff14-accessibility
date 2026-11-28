@@ -79,6 +79,8 @@ function Assert-LocalPlugin([string]$Directory, [string]$Version) {
     }
     $sounds = @(Get-ChildItem -LiteralPath (Join-Path $Directory 'assets\partymonitor') -Filter '*.mp3' -File)
     if ($sounds.Count -ne 122) { throw "Unexpected party monitor sound count: $($sounds.Count)" }
+    $soundSet = @(Get-ChildItem -LiteralPath (Join-Path $Directory 'assets\sounds') -Filter '*.wav' -File)
+    if ($soundSet.Count -ne 42) { throw "Unexpected sound set file count: $($soundSet.Count)" }
     $speech = Join-Path $Directory 'runtimes\win\lib\net9.0\System.Speech.dll'
     if (!(Test-Path -LiteralPath $speech) -or
         (Get-FileHash -LiteralPath $speech).Hash -ne (Get-FileHash -LiteralPath (Join-Path $Directory 'System.Speech.dll')).Hash) {

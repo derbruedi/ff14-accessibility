@@ -192,6 +192,27 @@ public sealed class AutoWalkService : IDisposable
     /// </summary>
     private const float PathShortfallSlack = 2f;
 
+    /// <summary>
+    /// A cut-short path whose real end brings the character less than this much
+    /// closer to the destination is no walk at all: it ends where the player
+    /// already stands. Walking it only shoves the character against the mesh edge
+    /// until the stall check gives up four seconds later - after the route preview
+    /// had announced the appended jump as a route (Aimebert, Dravanian Forelands,
+    /// log 2026-11-28 00:15: "8 Meter nach Osten, dabei 16 Meter aufwaerts" for a
+    /// path that ended 0 m from the start). Mod-internal threshold: any value
+    /// clearly above string-pulling jitter (decimetres) and clearly below a walk
+    /// worth taking works.
+    /// </summary>
+    private const float DeadEndMinGain = 3f;
+
+    /// <summary>Box around the destination in which the unreachable-path
+    /// diagnosis looks for a mesh polygon (half extents, metres). Small on
+    /// purpose: it answers "does the target itself stand on walkable mesh", not
+    /// "is there mesh somewhere nearby" - vnavmesh's own start/end snap already
+    /// uses 5 m / 5 m (NavmeshQuery.FindNearestMeshPoly defaults).</summary>
+    private const float DestinationMeshProbeXZ = 2f;
+    private const float DestinationMeshProbeY = 3f;
+
     /// <summary>How close the walk to a bridge's near end has to get. Must stay
     /// under <c>MeshBridgeService.EntryRange</c>, or the walk would end outside the
     /// entry and the crossing would refuse to start.</summary>
@@ -309,6 +330,10 @@ public sealed class AutoWalkService : IDisposable
         /// <summary>Am Ziel angekommen, aber noch in der Luft: absteigen und den
         /// Fall abwarten, bevor die Ankunft gesprochen wird.</summary>
         Landing,
+        /// <summary>The path is cut short; looking for a chain of measured
+        /// crossings (<see cref="BridgePlanner"/>). The partial path keeps
+        /// walking meanwhile - it leads the right way or nowhere.</summary>
+        Planning,
         /// <summary>Walk over; suppressing late revivals (see <see cref="StopGuardS"/>).</summary>
         Guarding,
     }
@@ -358,6 +383,22 @@ public sealed class AutoWalkService : IDisposable
     private ulong _targetId;            // 0 for position destinations (quest markers)
     private string _targetName = string.Empty;
     private Vector3 _destPosition;      // refreshed from the object each frame if _targetId != 0
+    private Vector3? _faceAt;           // look here on arrival; the walk point can be beside it
+
+    /// <summary>
+    /// Where the character should look when a walk ends. The loaded object
+    /// wins over the mesh point beside it, then the plain destination.
+    /// </summary>
+    private Vector3 LookGoal(Vector3 fallback)
+    {
+        if (_faceAt is { } face) return face;
+        if (_targetId != 0)
+        {
+            var obj = _objectTable.FirstOrDefault(o => o.GameObjectId == _targetId);
+            if (obj != null) return obj.Position;
+        }
+        return fallback;
+    }
     private float _stopRange = StopRange;
     private ushort _startTerritory;
 
@@ -399,8 +440,13 @@ public sealed class AutoWalkService : IDisposable
     /// length is known.
     /// </para>
     /// </summary>
+    /// <summary>Set for the mill door, whose far end has to be reached closely.
+    /// Half of a 7 m crossing would stop in the doorway.</summary>
+    private float? _trailArrivalOverride;
+
     private float TrailArrival =>
-        _trailLength > 0f ? MathF.Min(TrailArrivalRange, _trailLength * 0.5f) : TrailArrivalRange;
+        _trailArrivalOverride
+        ?? (_trailLength > 0f ? MathF.Min(TrailArrivalRange, _trailLength * 0.5f) : TrailArrivalRange);
 
     /// <summary>Length along a driven point list - the distance the character has
     /// to cover, not the straight line from first to last.</summary>
@@ -432,6 +478,73 @@ public sealed class AutoWalkService : IDisposable
             : AccessibilityStrings.WalkMeshEndsHere(distance, direction);
     }
 
+    /// <summary>What a fresh walk says. A floor gap never uses the ordinary
+    /// "walking to the target" line: that line is what the player hears as arrival later.</summary>
+    private string StartSpeech(string name, float ceilingDetour)
+    {
+        if (_millDoorReal != null)
+            return AccessibilityStrings.MillDoorApproach(name);
+
+        if (_floorGapReal is { } real)
+        {
+            var rise = real.Y - (_objectTable.LocalPlayer?.Position.Y ?? real.Y);
+            return _floorGapDescent
+                ? AccessibilityStrings.WalkingToDescent(name) + AccessibilityStrings.TargetHeight(rise)
+                : AccessibilityStrings.WalkingToNoStoreyLink(name, rise);
+        }
+
+        return _ceilingDestination != null
+            ? AccessibilityStrings.WalkingToBelowLedge(name, ceilingDetour)
+            : AccessibilityStrings.WalkingTo(name);
+    }
+
+    /// <summary>
+    /// End of a walk whose real target is on another storey. Names that target.
+    /// "Ziel erreicht" is the wrong sentence on this floor.
+    /// </summary>
+    private string GapEndSpeech(string name, Vector3 position, Vector3 real)
+    {
+        var rise = real.Y - position.Y;
+        if (_floorGapDescent)
+        {
+            var remaining = Vector3.Distance(position, _destPosition);
+            if (remaining <= _stopRange + ArrivalSlack)
+            {
+                var flat = Vector2.Distance(new Vector2(position.X, position.Z), new Vector2(real.X, real.Z));
+                return AccessibilityStrings.DescentHere(name, flat, RouteService.CompassWord(position, real), rise);
+            }
+
+            // The opening was measured, but the mesh stopped before it.
+            return AccessibilityStrings.WalkMeshEndsHere(remaining, RouteService.CompassWord(position, _destPosition))
+                   + AccessibilityStrings.TargetHeight(rise);
+        }
+
+        var across = Vector2.Distance(new Vector2(position.X, position.Z), new Vector2(real.X, real.Z));
+        return AccessibilityStrings.NoStoreyLinkMeasured(name, across, RouteService.CompassWord(position, real), rise);
+    }
+
+    /// <summary>Mesh-end speech, unless this walk is only the approach on the current floor.</summary>
+    private string ShortStopSpeech(Vector3 position, float distance) =>
+        _floorGapReal is { } real
+            ? GapEndSpeech(_targetName, position, real)
+            : MeshEndsMessage(position, distance) + RecordTrailHint(position);
+
+    /// <summary>
+    /// Where the walkable mesh ends short of the goal, the remedy in the player's
+    /// own hands is a self-walked trail (<see cref="TrailService"/>): the mesh
+    /// cannot be changed from outside vnavmesh (docs/game-api.md, "Warum das
+    /// Wegenetz NICHT alle Wege kennt"). Names the configured key. Silent when a
+    /// usable trail already exists here - it was just taken or just failed, and
+    /// asking for another recording would be wrong then.
+    /// </summary>
+    private string RecordTrailHint(Vector3 position)
+    {
+        if (string.IsNullOrEmpty(_config.KeyRecordTrail)) return string.Empty;
+        return _trails.FindUsableTrail(position, _destPosition, out _) != null
+            ? string.Empty
+            : AccessibilityStrings.RecordTrailHint(AccessibilityStrings.SpokenKeyLabel(_config.KeyRecordTrail));
+    }
+
     // Bruecken-Etappe (siehe MeshBridgeService): der Lauf geht zuerst zum
     // diesseitigen Ende der Luecke, faehrt sie dann ab und nimmt danach das
     // eigentliche Ziel wieder auf.
@@ -439,6 +552,11 @@ public sealed class AutoWalkService : IDisposable
     /// Vorwaerts-Impuls laufen (ZoneTransitionHandler) - bei jedem anderen Ziel
     /// waere blindes Anschieben sinnlos, weil dort nichts ausgeloest wird.</summary>
     private bool _destinationIsTransition;
+
+    /// <summary>True when the destination height came from 2D map data, not from
+    /// a game object or a Level-sheet point. Kept across continuations of the
+    /// same order (trail crossings, flight fallback); every new order sets it.</summary>
+    private bool _destinationHeightIsGuess;
 
     private IReadOnlyList<Vector3>? _pendingCrossing;
     private string _pendingCrossingName = string.Empty;
@@ -449,12 +567,67 @@ public sealed class AutoWalkService : IDisposable
     /// a second walk, and letting that one check again would be a loop.</summary>
     private bool _partialPathChecked;
 
+    /// <summary>The running bridge search (<see cref="Phase.Planning"/>), and the
+    /// shortfall of the path that started it - needed when no chain exists.</summary>
+    private BridgePlanner? _planner;
+    private float _planShortfall;
+
+    /// <summary>Crossings still to come after the one being walked to or driven.
+    /// Empty for every walk that needs at most one.</summary>
+    private readonly Queue<BridgeLeg> _remainingLegs = new();
+
+    /// <summary>How far short of the destination this walk's path really ends,
+    /// when <see cref="TryBridgePartialPath"/> found it cut short with no bridge
+    /// and the partial path is still worth walking. Null for a path that arrives.
+    /// The route preview uses it to leave out vnavmesh's appended jump and say
+    /// up front that the mesh does not reach the target.</summary>
+    private float? _pathShortfall;
+
     /// <summary>Where the player actually wanted to go, when the walk was diverted
     /// to a substitute point beside it (<see cref="TryStepOutFromUnderCeiling"/>).
     /// Null for every ordinary walk. Kept so arrival can face the real target and
     /// say how far off it still is - the substitute point is the mesh's answer,
     /// not the player's question.</summary>
     private Vector3? _ceilingDestination;
+
+    /// <summary>The point the player asked for, when it sits on another storey
+    /// than the walk. Null for an ordinary walk. Arrival must not call that
+    /// walk "Ziel erreicht": the character is still on this floor.</summary>
+    private Vector3? _floorGapReal;
+
+    /// <summary>True when a collision ray found an opening from this floor down
+    /// to <see cref="_floorGapReal"/>. False when the floor was measured and no
+    /// such opening exists. Meaningful only while <see cref="_floorGapReal"/> is set.</summary>
+    private bool _floorGapDescent;
+
+    /// <summary>Real quest target while the walk is still going to the mill door.
+    /// Null once the straight piece has started, and for every other walk.</summary>
+    private Vector3? _millDoorReal;
+
+    /// <summary>Stop range and target id to restore after the straight door piece.</summary>
+    private float _millDoorStop;
+
+    private ulong _millDoorTargetId;
+
+    /// <summary>The running trail is the mill door. When it ends, the real target
+    /// is walked again, including the floor measurement. A recorded trail must not
+    /// do that: fresh would clear the trails already used.</summary>
+    private bool _millDoorResume;
+
+    /// <summary>The straight piece already finished for this order. A fresh walk
+    /// started by the player clears it. The continuation after the door does not.</summary>
+    private bool _millDoorDone;
+
+    /// <summary>The running trail is the recorded fight stand. Height counts.
+    /// The mesh is not asked.</summary>
+    private bool _recordedLower;
+
+    /// <summary>Quest target restored after the recorded fight stand is reached.</summary>
+    private Vector3 _recordedLowerQuest;
+
+    private float _recordedLowerStop;
+
+    private ulong _recordedLowerTargetId;
 
     // ── Zustand des laufenden Fluges ─────────────────────────────────
 
@@ -717,6 +890,217 @@ public sealed class AutoWalkService : IDisposable
         return false;
     }
 
+    /// <summary>How far around the destination the floor is measured, in metres.
+    /// Covers one building. A drop further away is a different place.</summary>
+    private const float DescentRadius = 16f;
+
+    /// <summary>Grid step for that measurement. Narrower than a stair opening
+    /// would miss it; wider than this starts to skip a single flight of stairs.</summary>
+    private const float DescentStep = 1.5f;
+
+    /// <summary>A measured opening counts only when a current-floor mesh point
+    /// stands this close to it. Farther than that, the opening is not a place
+    /// the player can walk to.</summary>
+    private const float DescentLinkMetres = 2f;
+
+    /// <summary>
+    /// When <paramref name="destination"/> is on another storey, picks a point on
+    /// the player's current floor. Returns false when both points already share
+    /// a storey: the caller keeps the ordinary walk.
+    /// </summary>
+    /// <param name="walkTo">Where Numpad 3 may walk. A reachable higher floor when the
+    /// marker floats above a slope. Never the floating point itself.</param>
+    /// <param name="descentFound">True only when a collision ray hit the destination
+    /// floor beside a current-floor mesh point.</param>
+    public bool TryApproachOnThisFloor(Vector3 player, Vector3 destination, out Vector3 walkTo, out bool descentFound)
+    {
+        walkTo = player;
+        descentFound = false;
+        if (!_nav.IsReady) return false;
+        if (!FloorGap.IsOtherStorey(player.Y, destination.Y)) return false;
+
+        // A point the mesh can already reach at the destination's own height is an
+        // ordinary walk: a hill, a ramp, a platform. The author ground-walk calls
+        // pass the destination through unchanged. Only a reachable answer on
+        // another storey, with mesh at the destination that the player cannot
+        // reach, is the disconnected floor (territory 397).
+        var onLevel = _nav.NearestPointReachable(destination, 2f, FloorGap.StoreyMetres);
+        if (onLevel is { } level && !FloorGap.IsOtherStorey(level.Y, destination.Y))
+            return false;
+
+        var wide = _nav.NearestPointReachable(destination, 20f, 10f);
+        if (wide is not { } other || !FloorGap.IsOtherStorey(other.Y, destination.Y))
+            return false;
+
+        var standY = player.Y;
+        var goingDown = destination.Y < standY;
+        // The wide answer dropped under a marker that floats above the slope.
+        // That is not an unreachable upper floor, but walking to the drop puts
+        // the player further from the marker than the ground they are on.
+        var floatAboveMesh = !goingDown && FloorGap.IsOtherStorey(other.Y, destination.Y) && other.Y < destination.Y;
+        if (!DestinationFloorIsUnreachable(destination) && !floatAboveMesh)
+            return false;
+
+        var floors = new List<Vector3>();
+        var holes = new List<FloorGap.FloorHole>();
+        var started = DateTime.UtcNow;
+
+        if (goingDown)
+        {
+            try
+            {
+                MeasureFloorOpenings(destination, standY, floors, holes);
+            }
+            catch (Exception ex)
+            {
+                // The collision scene is a game API. A failed read is not a floor.
+                _log.Warning(ex, "[Abgang] Kollisionsabfrage fehlgeschlagen");
+                holes.Clear();
+            }
+        }
+
+        var chosen = FloorGap.ChooseDescent(standY, destination, floors, holes, DescentLinkMetres);
+        if (chosen is { } walk)
+        {
+            var reachable = _nav.NearestPointReachable(walk, DescentLinkMetres, FloorGap.StoreyMetres);
+            if (reachable is { } ok && !FloorGap.IsOtherStorey(ok.Y, standY))
+            {
+                walkTo = ok;
+                descentFound = true;
+                _log.Info($"[Abgang] Oeffnung zur Zielhoehe {destination.Y:F1}, " +
+                          $"Laufpunkt ({Fmt(ok)}), {holes.Count} Treffer, " +
+                          $"{(DateTime.UtcNow - started).TotalMilliseconds:F0} ms.");
+                return true;
+            }
+
+            _log.Info($"[Abgang] Oeffnung bei ({Fmt(walk)}) liegt nicht auf dem erreichbaren Boden.");
+        }
+
+        // Up a slope the nearest mesh point is the bottom. A sample closer to
+        // the marker's height is the place the talk can reach.
+        if (!goingDown)
+        {
+            var nearer = ClosestHeightStand(destination, other);
+            if (FloorGap.IsOtherStorey(nearer.Y, other.Y))
+            {
+                walkTo = nearer;
+                _log.Info($"[Hoehe] Ziel ({Fmt(destination)}) liegt ueber dem Netz ({Fmt(other)}). " +
+                          $"Stand naeher an der Hoehe: ({Fmt(nearer)}).");
+                return true;
+            }
+        }
+
+        var approach = _nav.NearestPoint(new Vector3(destination.X, standY, destination.Z), 8f, FloorGap.StoreyMetres)
+                    ?? _nav.NearestPointReachable(new Vector3(destination.X, standY, destination.Z), 20f, FloorGap.StoreyMetres);
+        if (approach is not { } point || FloorGap.IsOtherStorey(point.Y, standY))
+        {
+            // No point on this floor near the target. Returning the player's own
+            // position here made the caller announce "already there" while the
+            // target was hundreds of metres away. The ordinary walk is the honest
+            // answer: the mesh path either reaches it or reports the gap.
+            _log.Info($"[Abgang] Keine Oeffnung auf Zielhoehe {destination.Y:F1} und kein Laufpunkt " +
+                      $"auf dieser Ebene nahe am Ziel - normaler Lauf.");
+            return false;
+        }
+
+        walkTo = point;
+        _log.Info($"[Abgang] Keine Oeffnung auf Zielhoehe {destination.Y:F1}. " +
+                  $"Laufpunkt ({Fmt(walkTo)}), Bodenpunkte {floors.Count}, " +
+                  $"{(DateTime.UtcNow - started).TotalMilliseconds:F0} ms.");
+        return true;
+    }
+
+    /// <summary>
+    /// Samples a ring around <paramref name="destination"/> and keeps the mesh
+    /// point closest to that height. The centre query is the fallen point the
+    /// caller already has; rings catch the slope above it.
+    /// </summary>
+    private Vector3 ClosestHeightStand(Vector3 destination, Vector3 fallen)
+    {
+        var samples = new List<Vector3>();
+        for (var radius = 2f; radius <= DescentRadius; radius += 2f)
+        {
+            for (var spoke = 0; spoke < 8; spoke++)
+            {
+                var angle = spoke * 2f * MathF.PI / 8f;
+                var probe = destination + new Vector3(MathF.Sin(angle) * radius, 0f, MathF.Cos(angle) * radius);
+                if (_nav.NearestPointReachable(probe, 2f, 8f) is { } hit)
+                    samples.Add(hit);
+            }
+        }
+
+        return FloorGap.ChooseNearerHeight(destination, fallen, samples);
+    }
+
+    /// <summary>
+    /// True when some mesh sits on the destination storey and none of it is reachable.
+    /// A single query can answer with the storey above, because the mesh search
+    /// uses polygon bounds. The result height is what counts, same as the overhang check.
+    /// </summary>
+    private bool DestinationFloorIsUnreachable(Vector3 destination)
+    {
+        var found = FloorAt(destination, destination);
+        for (var spoke = 0; spoke < 4 && !found; spoke++)
+        {
+            var angle = spoke * MathF.PI / 2f;
+            var probe = destination + new Vector3(MathF.Sin(angle) * 3f, 0f, MathF.Cos(angle) * 3f);
+            found = FloorAt(probe, destination);
+        }
+
+        if (!found) return false;
+
+        var reachable = _nav.NearestPointReachable(destination, 8f, FloorGap.StoreyMetres);
+        return reachable is not { } point || FloorGap.IsOtherStorey(point.Y, destination.Y);
+    }
+
+    private bool FloorAt(Vector3 probe, Vector3 destination)
+    {
+        if (_nav.NearestPoint(probe, 2f, FloorGap.StoreyMetres) is not { } hit) return false;
+        return !FloorGap.IsOtherStorey(hit.Y, destination.Y);
+    }
+
+    /// <summary>
+    /// Grid around the destination. A cell whose mesh is on this floor is walkable.
+    /// A cell without that mesh is asked for its first floor. The ray does not
+    /// continue through the boards.
+    /// </summary>
+    private void MeasureFloorOpenings(Vector3 destination, float standY, List<Vector3> floors, List<FloorGap.FloorHole> holes)
+    {
+        var steps = (int)MathF.Ceiling(DescentRadius / DescentStep);
+        for (var iz = -steps; iz <= steps; iz++)
+        for (var ix = -steps; ix <= steps; ix++)
+        {
+            var x = destination.X + ix * DescentStep;
+            var z = destination.Z + iz * DescentStep;
+            var dx = x - destination.X;
+            var dz = z - destination.Z;
+            if (dx * dx + dz * dz > DescentRadius * DescentRadius) continue;
+
+            ClassifyFloorProbe(new Vector3(x, standY, z), standY, destination.Y, DescentStep * 0.5f, floors, holes);
+        }
+    }
+
+    /// <summary>
+    /// A probe on this floor is walkable. A probe without that mesh is asked for
+    /// its first floor. The ray does not continue through the boards.
+    /// </summary>
+    private void ClassifyFloorProbe(
+        Vector3 probe, float standY, float destinationY, float meshRadius,
+        List<Vector3> floors, List<FloorGap.FloorHole> holes)
+    {
+        var mesh = _nav.NearestPoint(probe, meshRadius, FloorGap.StoreyMetres);
+        if (mesh is { } onFloor
+            && !FloorGap.IsOtherStorey(onFloor.Y, standY)
+            && Vector2.Distance(new Vector2(onFloor.X, onFloor.Z), new Vector2(probe.X, probe.Z)) <= meshRadius)
+        {
+            floors.Add(onFloor);
+            return;
+        }
+
+        if (FloorDropProbe.FirstFloorY(probe, destinationY) is { } floorY)
+            holes.Add(new FloorGap.FloorHole(probe, floorY));
+    }
+
     /// <summary>
     /// Resolves the walkable height for a 2D map position (map markers carry
     /// no Y). Uses the given height as the search origin. Returns null if
@@ -805,6 +1189,9 @@ public sealed class AutoWalkService : IDisposable
         // geloest und nicht in Begin: der Rueckfall auf den Bodenweg ruft Begin
         // selbst wieder auf, und dort geloest waere er wirkungslos.
         _flightDeclined = false;
+        _millDoorDone = false;
+        // A game object carries its real height.
+        _destinationHeightIsGuess = false;
 
         Begin(target.Position, _objectNames.Describe(target), StopRange, target.GameObjectId);
     }
@@ -816,9 +1203,14 @@ public sealed class AutoWalkService : IDisposable
     /// tighter still for zone transitions so they trigger. The position should
     /// already be snapped onto the walkable mesh.
     /// </summary>
-    public void ToggleToPosition(Vector3 position, string name, float stopRange, bool isZoneTransition = false)
+    /// <param name="heightIsGuess">True when the height came from 2D map data
+    /// (places, map pins, pasted coordinates). Such a height is not evidence of
+    /// another storey, so the floor-gap handling is skipped.</param>
+    public void ToggleToPosition(Vector3 position, string name, float stopRange, bool isZoneTransition = false,
+                                 Vector3? faceAt = null, bool heightIsGuess = false)
     {
         _destinationIsTransition = isZoneTransition;
+        _destinationHeightIsGuess = heightIsGuess;
         StopFollowQuiet();
 
         if (IsActive)
@@ -828,7 +1220,8 @@ public sealed class AutoWalkService : IDisposable
         }
 
         _flightDeclined = false;   // neuer Auftrag, neuer Flugversuch - siehe Toggle
-        Begin(position, name, stopRange, 0);
+        _millDoorDone = false;
+        Begin(position, name, stopRange, 0, faceAt: faceAt);
     }
 
     /// <summary>
@@ -841,16 +1234,28 @@ public sealed class AutoWalkService : IDisposable
     /// interrupted by a trail crossing: the "walking to X" line would repeat, and
     /// the trails already used must stay used so a crossing cannot be taken in a
     /// loop.</param>
-    private void Begin(Vector3 destination, string name, float stopRange, ulong targetId, bool fresh = true)
+    /// <param name="leg">A crossing to walk to and drive first; the walk then
+    /// continues to <paramref name="destination"/>. Only for continuations.</param>
+    private void Begin(Vector3 destination, string name, float stopRange, ulong targetId, bool fresh = true,
+                       Vector3? faceAt = null, BridgeLeg? leg = null)
     {
         var player = _objectTable.LocalPlayer;
         if (player == null) return;
 
         if (fresh)
         {
+            // A fresh order replaces the previous look-at. Continuations keep it,
+            // or a trail crossing would forget the crystal.
+            _faceAt = faceAt;
             _usedTrails.Clear();
             _reengageCount = 0;
             _reengageBestDistance = float.MaxValue;
+            _millDoorReal = null;
+            _millDoorResume = false;
+            _recordedLower = false;
+            _trailArrivalOverride = null;
+            _remainingLegs.Clear();
+            _planner = null;
         }
 
         if (!_nav.IsReady)
@@ -892,11 +1297,56 @@ public sealed class AutoWalkService : IDisposable
         // Entfernung geprueft wird: von der Bruecke aus ist das Ziel wenige Meter
         // weit weg, und "du bist schon da" waere die falscheste aller Auskuenfte
         // fuer jemanden, der oben steht und unten hin will.
+        // Eine ganze Etage ist kein Vorsprung. Der Lauf bleibt auf diesem Boden
+        // und sagt nicht, das Ziel sei erreicht.
         var ceilingDetour = 0f;
         if (fresh)
         {
             _ceilingDestination = null;
-            if (TryStepOutFromUnderCeiling(destination, out var ground, out var lift))
+            _floorGapReal = null;
+            _floorGapDescent = false;
+            // The mill door is a same-floor gap in front of the other-storey target.
+            // Measuring the drop first would aim at the upper floor inside the house,
+            // which this mesh does not connect to the outside.
+            if (!_millDoorDone
+                && GorgagneDoor.NeedsCrossing((ushort)_clientState.TerritoryType, player.Position, destination))
+            {
+                _millDoorReal = destination;
+                _millDoorStop = stopRange;
+                _millDoorTargetId = targetId;
+                _log.Info($"[Tuer] {name} ({Fmt(destination)}) liegt hinter der Muehlentuer. " +
+                          $"Erst nach ({Fmt(GorgagneDoor.Outside)}), dann geradeaus nach ({Fmt(GorgagneDoor.Inside)}).");
+                if (GorgagneDoor.OnRecordedSpan(player.Position)
+                    || Vector3.Distance(player.Position, GorgagneDoor.Outside) <= GorgagneDoor.EntryMetres)
+                {
+                    _targetName = name;
+                    StartMillDoorStraight(player.Position);
+                    return;
+                }
+
+                destination = GorgagneDoor.Outside;
+                stopRange = GorgagneDoor.EntryMetres;
+                targetId = 0;
+            }
+            else if (GorgagneDoor.WalkLowerPoint((ushort)_clientState.TerritoryType, player.Position, destination))
+            {
+                _targetName = name;
+                StartRecordedLower(player.Position, destination, stopRange, targetId);
+                return;
+            }
+            // A guessed height is not another storey. Sonnenwind (Western Thanalan,
+            // 2026-11-11): map height 30.8, player on 45.0, 568 m away - the
+            // floor search found no opening and walked the player to where they
+            // stood, eight times "already there".
+            else if (!_destinationHeightIsGuess
+                     && TryApproachOnThisFloor(player.Position, destination, out var floorWalk, out var descent))
+            {
+                _floorGapReal = destination;
+                _floorGapDescent = descent;
+                destination = floorWalk;
+                targetId = 0;
+            }
+            else if (TryStepOutFromUnderCeiling(destination, out var ground, out var lift))
             {
                 ceilingDetour = Vector3.Distance(destination, ground);
                 _log.Info($"[Vorsprung] {name} ({Fmt(destination)}) liegt {lift:F1} m unter dem Netz - " +
@@ -910,58 +1360,58 @@ public sealed class AutoWalkService : IDisposable
         }
 
         var distance = Vector3.Distance(player.Position, destination);
-        if (distance <= stopRange)
+        // A walk to a crossing is not at its target just because the target is
+        // close: Aimebert stood 4 m above the player, on the far side of the step.
+        if (leg == null && distance <= stopRange)
         {
             // Already there - starting a walk would be a no-op the player has to
             // wait out, and vnavmesh would report an immediate end that reads
-            // like a failure.
+            // like a failure. Another storey is not "already there".
             _log.Info($"[Nav] Auto-Lauf: schon am Ziel {name} (dist={distance:F1} <= {stopRange:F1}).");
             // Standing there is not the same as facing it: without this the player
             // is at the door and still looking at a wall.
-            FacingService.FaceTowards(player, destination);
+            if (_floorGapReal is { } real)
+            {
+                // The walk point is here. _destPosition still belongs to the previous
+                // walk, so the height is read from the real target directly.
+                var rise = real.Y - player.Position.Y;
+                var flat = Vector2.Distance(new Vector2(player.Position.X, player.Position.Z), new Vector2(real.X, real.Z));
+                var bearing = RouteService.CompassWord(player.Position, real);
+                FacingService.FaceTowards(player, real);
+                _tolk.SpeakInterrupt(_floorGapDescent
+                    ? AccessibilityStrings.DescentHere(name, flat, bearing, rise)
+                    : AccessibilityStrings.NoStoreyLinkMeasured(name, flat, bearing, rise));
+                return;
+            }
+
+            // The mesh stop is not the crystal. Moglingen's floor point sits a
+            // few metres beside the object, so facing that point looks away
+            // from it (log 2026-10-31, then "Du kannst das Ziel nicht sehen.").
+            FacingService.FaceTowards(player, LookGoal(destination));
             _tolk.SpeakInterrupt(AccessibilityStrings.AlreadyAtTarget(name));
             return;
         }
 
-        // Is the destination on ground we can actually get to? Asked BEFORE the
-        // walk, because the honest answer changes where we walk to.
-        //
-        // CAUTION - THIS QUESTION IS ONLY ANSWERED IN SOME ZONES, and the first
-        // build of the bridge stage was silently dead because of it (log
-        // 2026-08-22: not one "[Bruecke]" line, while the destination WAS
-        // unreachable). NearestPointReachable filters on one bit,
-        // Navmesh.FLAG_UNREACHABLE (NavmeshQuery.cs:59-64). Only Prune ever sets
-        // that bit (NavmeshManager.cs:396-402), and Prune runs only for territories
-        // that have flood-fill seed points (NavmeshManager.cs:112-114). Those seeds
-        // come from vnavmesh's seeds.json, which lists 54 zones - and 132,
-        // Neu-Gridania, is not among them (fetched and checked 2026-08-22; 128, 129,
-        // 134, 135 are there, 132 is not). In a zone without seeds no polygon
-        // carries the bit, so NearestPointReachable is bit-for-bit NearestPoint and
-        // answers "reachable" for everything.
-        //
-        // It stays because where seeds DO exist the answer is right and saves a
-        // failed walk. What carries the zones without seeds is
-        // TryBridgePartialPath, which reads the answer out of the path vnavmesh
-        // actually returns.
+        // Crossings are decided in ONE place now: TryBridgePartialPath, from the
+        // path vnavmesh actually returns, through BridgePlanner. The seed-based
+        // pre-check that used to sit here (Query.Mesh.NearestPointReachable)
+        // answers "reachable from vnavmesh's seeds", not "from the player": it is
+        // silent in zones without seeds (Neu-Gridania, 2026-08-22) and wrong on a
+        // detached ledge, where it sent the player back up to the bridge twice
+        // (log 2026-11-28 11:05:33 and 11:42:33, Aimebert).
         var crossing = default(IReadOnlyList<Vector3>);
         var crossingName = string.Empty;
-        var crossingEntry = default(Vector3);
         var walkTo = destination;
         var walkStopRange = stopRange;
-
-        if (fresh && _bridges != null && ProbeReachable(destination, 2f, 5f) == null)
+        if (leg != null)
         {
-            crossing = _bridges.FindCrossing(player.Position, destination, out crossingName, out crossingEntry);
-            if (crossing != null)
-            {
-                // Walk to the near end with ordinary pathfinding - it sits on the
-                // reachable side, so this part is a normal walk - and drive the
-                // crossing itself on arrival.
-                walkTo = crossingEntry;
-                walkStopRange = BridgeEntryStopRange;
-                _log.Info($"[Nav] Auto-Lauf: {name} liegt hinter einer Netzluecke - " +
-                          $"erst zur Bruecke '{crossingName}' ({Fmt(crossingEntry)}).");
-            }
+            crossing = new[] { leg.From, leg.To };
+            crossingName = leg.Name;
+            walkTo = leg.From;
+            walkStopRange = BridgeEntryStopRange;
+            distance = Vector3.Distance(player.Position, walkTo);
+            _log.Info($"[Nav] Auto-Lauf: {name} - erst zur Bruecke '{leg.Name}' ({Fmt(leg.From)}), " +
+                      $"danach noch {_remainingLegs.Count} weitere. {leg.Evidence}");
         }
 
         _nav.Stop();
@@ -995,6 +1445,7 @@ public sealed class AutoWalkService : IDisposable
         _lastDiagAt = _startedAt;
         _pathQuiet = false;
         _routeSpoken = false;
+        _pathShortfall = null;
         _guardWarned = false;
         _lastWaypointCount = 0;
         // Only a fresh walk may go looking for a bridge. A continuation is already
@@ -1004,9 +1455,7 @@ public sealed class AutoWalkService : IDisposable
         _log.Info($"[Nav] Auto-Lauf: gestartet zu {name} (id={targetId:X}, stopRange={stopRange:F1}, " +
                   $"dist={distance:F1}, neu={fresh})");
         if (fresh)
-            _tolk.SpeakInterrupt(_ceilingDestination != null
-                ? AccessibilityStrings.WalkingToBelowLedge(name, ceilingDetour)
-                : AccessibilityStrings.WalkingTo(name));
+            _tolk.SpeakInterrupt(StartSpeech(name, ceilingDetour));
     }
 
     // ── Fliegen ──────────────────────────────────────────────────────
@@ -1134,6 +1583,7 @@ public sealed class AutoWalkService : IDisposable
         _lastDiagAt = _startedAt;
         _pathQuiet = false;
         _routeSpoken = false;
+        _pathShortfall = null;
         _guardWarned = false;
         _lastWaypointCount = 0;
         _flightSearchAnnounced = false;
@@ -1242,14 +1692,14 @@ public sealed class AutoWalkService : IDisposable
             _log.Info($"[Flug] Absteigen nach {LandingTimeoutS:F0} s nicht durchgekommen - " +
                       "melde die Ankunft trotzdem.");
             Finish(_landingMessage, _landingReason + ", noch aufgesessen");
-            FacingService.FaceTowards(player, _destPosition);
+            FacingService.FaceTowards(player, LookGoal(_destPosition));
             return;
         }
 
         // ── 3. Abgestiegen ───────────────────────────────────────────────────
         _nav.Stop();
         Finish(_landingMessage, _landingReason);
-        FacingService.FaceTowards(player, _destPosition);
+        FacingService.FaceTowards(player, LookGoal(_destPosition));
     }
 
     /// <summary>
@@ -1370,6 +1820,7 @@ public sealed class AutoWalkService : IDisposable
             case Phase.Starting: StartingUpdate(); return;
             case Phase.Walking:  WalkingUpdate(); return;
             case Phase.TrailWalking: TrailWalkingUpdate(); return;
+            case Phase.Planning: PlanningUpdate(); return;
             case Phase.Landing:  LandingUpdate(); return;
             default: return;
         }
@@ -1391,12 +1842,9 @@ public sealed class AutoWalkService : IDisposable
             // because this is the one frame where the whole list is still present.
             // Not for a flight: the check hunts for a gap in the WALKABLE mesh and
             // would answer about ground the flight never touches.
-            if (!_flying && TryBridgePartialPath(player.Position)) return;
+            if (!_flying && TryBridgePartialPath(player)) return;
 
-            _phase = Phase.Walking;
-            _lastMoveAt = DateTime.UtcNow;
-            _pathQuiet = false;
-            _log.Info($"[Nav] Auto-Lauf: Pfad steht ({_nav.NumWaypoints} Wegpunkte), laufe.");
+            EnterWalking();
             return;
         }
 
@@ -1469,8 +1917,8 @@ public sealed class AutoWalkService : IDisposable
         {
             var remainingDistance = Vector3.Distance(player.Position, _destPosition);
             _log.Info($"[Nav] Auto-Lauf: Nachfassen brachte keinen Weg mehr, dist={remainingDistance:F1}.");
-            Finish(MeshEndsMessage(player.Position, remainingDistance), "Nachfassen ohne Weg");
-            FacingService.FaceTowards(player, _destPosition);
+            Finish(ShortStopSpeech(player.Position, remainingDistance), "Nachfassen ohne Weg");
+            FacingService.FaceTowards(player, LookGoal(_destPosition));
             return;
         }
 
@@ -1518,6 +1966,14 @@ public sealed class AutoWalkService : IDisposable
                 return;
             }
 
+            // At the outside stand of the mill door. The straight piece is next.
+            // This is not the quest.
+            if (_millDoorReal != null)
+            {
+                StartMillDoorStraight(player.Position);
+                return;
+            }
+
             // Arrived at the near end of a measured gap: drive across it, then pick
             // the real destination back up. Not an arrival for the player - they
             // asked to go somewhere else and are not there yet.
@@ -1538,6 +1994,15 @@ public sealed class AutoWalkService : IDisposable
                 return;
             }
 
+            // Andere Etage: am Laufpunkt angekommen ist nicht am Quest-Ziel angekommen.
+            if (_floorGapReal is { } gapTarget)
+            {
+                Finish(GapEndSpeech(_targetName, player.Position, gapTarget),
+                       $"andere Etage, dist={distance:F1}");
+                FacingService.FaceTowards(player, gapTarget);
+                return;
+            }
+
             // Order matters: Finish stops vnavmesh first, THEN we turn. vnavmesh's
             // FollowPath owns an OverrideCamera while it steers, so a turn issued
             // before the stop can be taken straight back off us.
@@ -1545,7 +2010,8 @@ public sealed class AutoWalkService : IDisposable
             // Standing next to a thing while looking away is the same as not having
             // arrived for a player who cannot glance around - and in the game's
             // standard camera-relative movement it decides where "forward" goes.
-            FacingService.FaceTowards(player, _destPosition);
+            // _faceAt is the object itself when the walk stopped on the mesh beside it.
+            FacingService.FaceTowards(player, LookGoal(_destPosition));
             return;
         }
 
@@ -1581,8 +2047,8 @@ public sealed class AutoWalkService : IDisposable
                       $"dist={distance:F1} - Netz endet hier.");
             if (EndFlightShort(player.Position, distance, "keine Annäherung")) return;
             if (TryTakeTrail(player.Position)) return;
-            Finish(MeshEndsMessage(player.Position, distance), "Netz endet hier (keine Annäherung)");
-            FacingService.FaceTowards(player, _destPosition);
+            Finish(ShortStopSpeech(player.Position, distance), "Netz endet hier (keine Annäherung)");
+            FacingService.FaceTowards(player, LookGoal(_destPosition));
             return;
         }
 
@@ -1611,7 +2077,7 @@ public sealed class AutoWalkService : IDisposable
             // keeps its own wording.
             var blocker = meshEnds ? null : _obstacles?.DescribeBlocker(player.Position, _destPosition);
             Finish(meshEnds
-                    ? MeshEndsMessage(player.Position, distance)
+                    ? ShortStopSpeech(player.Position, distance)
                     : blocker != null
                         ? AccessibilityStrings.StuckBehind(blocker, distance) + TrailHint()
                         : AccessibilityStrings.StuckRemaining(distance) + TrailHint(),
@@ -1619,7 +2085,7 @@ public sealed class AutoWalkService : IDisposable
             // Every ending except a zone change leaves the player facing the goal:
             // whatever the message says, walking forward has to act on it. (A zone
             // change is excluded because the destination belongs to the old zone.)
-            FacingService.FaceTowards(player, _destPosition);
+            FacingService.FaceTowards(player, LookGoal(_destPosition));
             return;
         }
 
@@ -1645,12 +2111,12 @@ public sealed class AutoWalkService : IDisposable
             if (TryReengage(distance)) return;
             if (TryNudgeIntoTransition(distance)) return;
             var rise = _destPosition.Y - player.Position.Y;
-            Finish(MeshEndsMessage(player.Position, distance),
+            Finish(ShortStopSpeech(player.Position, distance),
                    $"Pfad zu Ende ohne Ankunft, Hoehe {rise:+0.0;-0.0;0.0}");
             // Turn towards the destination even though we did not reach it: the
             // message names the remaining distance and direction, and walking
             // forward should act on exactly that. After Finish, see above.
-            FacingService.FaceTowards(player, _destPosition);
+            FacingService.FaceTowards(player, LookGoal(_destPosition));
             return;
         }
 
@@ -1742,7 +2208,12 @@ public sealed class AutoWalkService : IDisposable
     {
         unsafe
         {
-            if (FFXIVClientStructs.FFXIV.Client.Game.HousingManager.Instance() == null)
+            // Instance() alone is not "in a housing ward": it answered non-null in
+            // the Dravanian Forelands and the stuck message told the player about
+            // houses there (log 2026-11-28 11:04:56). The ward itself is what
+            // MonitorHousingMesh checks too - CurrentTerritory is only set inside one.
+            var housing = FFXIVClientStructs.FFXIV.Client.Game.HousingManager.Instance();
+            if (housing == null || housing->CurrentTerritory == null)
                 return string.Empty;
         }
 
@@ -1777,12 +2248,12 @@ public sealed class AutoWalkService : IDisposable
     /// </summary>
     /// <returns>True when the walk has been re-aimed at a crossing and this frame
     /// is done; false to carry on with the path as it is.</returns>
-    private bool TryBridgePartialPath(Vector3 position)
+    private bool TryBridgePartialPath(IGameObject player)
     {
         if (_partialPathChecked) return false;
         _partialPathChecked = true;
-        if (_bridges == null) return false;
 
+        var position = player.Position;
         var waypoints = _nav.Waypoints;
         // One entry is the appended destination and nothing else - no path at all.
         // Two or more: the second-to-last is where Recast really stopped.
@@ -1799,53 +2270,223 @@ public sealed class AutoWalkService : IDisposable
 
         _log.Info($"[Bruecke] Weg endet {shortfall:F1} m vor {_targetName} " +
                   $"({waypoints.Count} Wegpunkte, stopRange {_stopRange:F1}) - Ziel ist nicht erreichbar.");
+        LogUnreachableDiagnosis(waypoints.Count >= 2 ? waypoints[^2] : position);
 
-        var crossing = _bridges.FindCrossing(position, _destPosition, out var crossingName, out var crossingEntry);
-        if (crossing == null)
-        {
-            // No measured gap covers this. Walking the partial path is still the
-            // best thing available: it gets as close as the mesh allows, and the
-            // end of the walk says the honest remaining distance.
-            _log.Info("[Bruecke] Keine gemessene Luecke passt - laufe den Teilweg trotzdem.");
-            return false;
-        }
+        var legs = _bridges?.Legs() ?? Array.Empty<BridgeLeg>();
+        if (legs.Count == 0)
+            return HandleUnbridgedShortPath(player, shortfall);
 
-        // Re-aim at the near end, which sits on the reachable side by definition,
-        // and remember the real destination for the far side. Same handover the
-        // pre-walk check sets up in Begin.
-        _nav.Stop();
-        if (!_nav.MoveCloseTo(crossingEntry, BridgeEntryStopRange))
-        {
-            _log.Warning($"[Bruecke] Lauf zur Bruecke '{crossingName}' konnte nicht gestartet werden - " +
-                         "bleibe auf dem Teilweg.");
-            return false;
-        }
-
-        _pendingCrossing = crossing;
-        _pendingCrossingName = crossingName;
-        _crossingDestination = _destPosition;
-        _crossingStopRange = _stopRange;
-
-        _targetId = 0;                  // the bridge entry is not the target object
-        _destPosition = crossingEntry;
-        _stopRange = BridgeEntryStopRange;
-        _startedAt = DateTime.UtcNow;   // the wait for a path starts over
-        _lastMoveAt = _startedAt;
-        _lastPosition = position;
-        _lastWaypointCount = 0;
-
-        // Progress tracking has to follow the new destination too. The stall and
-        // "no approach" checks compare against these, and left on the old target's
-        // numbers they would call the redirected walk stuck the moment it starts.
-        var entryDistance = Vector3.Distance(position, crossingEntry);
-        _lastProgressDistance = entryDistance;
-        _bestDistance = entryDistance;
-        _lastApproachAt = _startedAt;
-        _lastDiagAt = _startedAt;
-        _pathQuiet = false;
-
-        _log.Info($"[Nav] Auto-Lauf: umgelenkt - erst zur Bruecke '{crossingName}' ({Fmt(crossingEntry)}).");
+        // Search a chain of crossings. The partial path keeps walking while the
+        // queries run (a few frames): it leads towards the target or nowhere.
+        _planShortfall = shortfall;
+        _planner = new BridgePlanner(_nav, legs, position, _destPosition,
+                                     _stopRange + PathShortfallSlack, BridgeEntryStopRange + PathShortfallSlack, _log);
+        _phase = Phase.Planning;
+        _log.Info($"[Bruecke] Suche eine Bruecken-Kette ({legs.Count} Richtungen in diesem Gebiet).");
         return true;
+    }
+
+    /// <summary>
+    /// Polls the bridge search. A chain: walk to its first crossing, the rest
+    /// follow one by one (<see cref="_remainingLegs"/>). None: exactly what an
+    /// unbridged short path always got (<see cref="HandleUnbridgedShortPath"/>).
+    /// </summary>
+    private void PlanningUpdate()
+    {
+        var player = _objectTable.LocalPlayer;
+        if (player == null) { Finish(null, "Spieler weg"); return; }
+
+        var planner = _planner;
+        if (planner == null || !planner.Step()) return;
+        _planner = null;
+
+        if (planner.Result is { Count: > 0 } chain)
+        {
+            _remainingLegs.Clear();
+            for (var i = 1; i < chain.Count; i++) _remainingLegs.Enqueue(chain[i]);
+            Begin(_destPosition, _targetName, _stopRange, _targetId, fresh: false, leg: chain[0]);
+            return;
+        }
+
+        if (HandleUnbridgedShortPath(player, _planShortfall)) return;
+        EnterWalking();
+    }
+
+    /// <summary>The path is ours and steering: hand over to <see cref="WalkingUpdate"/>.</summary>
+    private void EnterWalking()
+    {
+        _phase = Phase.Walking;
+        _lastMoveAt = DateTime.UtcNow;
+        _pathQuiet = false;
+        _log.Info($"[Nav] Auto-Lauf: Pfad steht ({_nav.NumWaypoints} Wegpunkte), laufe.");
+    }
+
+    /// <summary>
+    /// The path is cut short and no measured gap covers it. Two cases:
+    /// <list type="bullet">
+    /// <item>The partial path still brings the character noticeably closer: walk
+    /// it, it gets as close as the mesh allows. The route preview then leaves out
+    /// the appended jump and says the mesh does not reach the target
+    /// (<see cref="_pathShortfall"/>), and the end of the walk says the honest
+    /// remaining distance.</item>
+    /// <item>It ends where the player stands (<see cref="DeadEndMinGain"/>): say
+    /// so at once instead of shoving the character against the mesh edge. A
+    /// recorded trail from here is still tried first.</item>
+    /// </list>
+    ///
+    /// <para>
+    /// WHY "CUT SHORT" MEANS "NO CONNECTION", NOT "SEARCH GAVE UP" (ilspycmd
+    /// 2026-11-28 on the installed vnavmesh.dll and its DotRecast.Detour.dll):
+    /// <c>DtNavMeshQuery.FindPath</c> loops until its open list is empty, and its
+    /// <c>DtNodePool</c> has no capacity limit (a Dictionary plus a growing List).
+    /// The only early exit is <c>GoalRadiusHeuristic</c> reaching the stop range -
+    /// a success. A partial result therefore means Recast searched every polygon
+    /// connected to the start and none of them leads to the target.
+    /// </para>
+    ///
+    /// <para>
+    /// Left on the old behaviour: zone transitions (the stall path may still nudge
+    /// into the border), the mill door (its own staged walk) and destinations whose
+    /// height is a guess from 2D map data (the 3D shortfall would partly be the
+    /// guess, and "target 16 m above" would be invented).
+    /// </para>
+    /// </summary>
+    /// <returns>True when the walk was ended or handed to a trail.</returns>
+    private bool HandleUnbridgedShortPath(IGameObject player, float shortfall)
+    {
+        var position = player.Position;
+        var distance = Vector3.Distance(position, _destPosition);
+        var gain = distance - shortfall;
+
+        if (gain >= DeadEndMinGain || _destinationIsTransition || _millDoorReal != null || _destinationHeightIsGuess)
+        {
+            _log.Info($"[Bruecke] Keine gemessene Luecke passt - laufe den Teilweg trotzdem " +
+                      $"({gain:F1} m Annaeherung, Uebergang={_destinationIsTransition}, " +
+                      $"Hoehe geschaetzt={_destinationHeightIsGuess}).");
+            _pathShortfall = shortfall;
+            return false;
+        }
+
+        if (TryTakeTrail(position)) return true;
+
+        _log.Info($"[Bruecke] Teilweg bringt nur {gain:F1} m - Lauf sofort beendet, " +
+                  "statt die Figur gegen die Netzkante zu schieben.");
+        var speech = _floorGapReal != null
+            ? ShortStopSpeech(position, distance)
+            : AccessibilityStrings.NoMeshConnection(_targetName, distance, RouteService.CompassWord(position, _destPosition))
+              + AccessibilityStrings.TargetHeight(_destPosition.Y - position.Y)
+              + RecordTrailHint(position);
+        Finish(speech, "kein durchgehender Weg");
+        // After Finish, as everywhere: vnavmesh owns the camera while it steers.
+        FacingService.FaceTowards(player, LookGoal(_destPosition));
+        return true;
+    }
+
+    /// <summary>
+    /// Log-only diagnosis of an unreachable destination: does the target stand on
+    /// walkable mesh that is merely not connected to the player's surface (an
+    /// island - typically a ledge reached over a slope steeper than 55 degrees or
+    /// a step above 0,5 m), or beside the mesh altogether? Both need a recorded
+    /// trail, but they are different findings when a place is reported.
+    /// </summary>
+    /// <param name="reach">The last REAL waypoint - where Recast actually got.</param>
+    private void LogUnreachableDiagnosis(Vector3 reach)
+    {
+        var onMesh = _nav.NearestPoint(_destPosition, DestinationMeshProbeXZ, DestinationMeshProbeY);
+        var reachText = $"echtes Wegende ({Fmt(reach)}), Ziel ({Fmt(_destPosition)}), " +
+                        $"Hoehe Ziel minus Wegende {_destPosition.Y - reach.Y:+0.0;-0.0;0.0} m";
+
+        if (_nav.LastCallFailed)
+            _log.Warning($"[Bruecke] Diagnose: vnavmesh-Abfrage NearestPoint nicht erreichbar - {reachText}.");
+        else if (onMesh is { } point)
+            _log.Info($"[Bruecke] Diagnose: Ziel steht auf dem Netz (Netzpunkt ({Fmt(point)}), " +
+                      $"{Vector3.Distance(point, _destPosition):F1} m daneben), aber auf einer Flaeche ohne " +
+                      $"Verbindung zum Standort - {reachText}.");
+        else
+            _log.Info($"[Bruecke] Diagnose: kein Netzpunkt im Umkreis {DestinationMeshProbeXZ:F0} m / " +
+                      $"Hoehe {DestinationMeshProbeY:F0} m ums Ziel - das Ziel steht neben dem begehbaren Netz - {reachText}.");
+    }
+
+    /// <summary>
+    /// Walks the recorded mill-door line with no pathfinding. The mesh walk to
+    /// the outside point has already finished, or the player is already on that line.
+    /// Afterwards the real target is walked again, including the floor measurement.
+    /// </summary>
+    private void StartMillDoorStraight(Vector3 position)
+    {
+        if (_millDoorReal is not { } real)
+            return;
+
+        var points = GorgagneDoor.StraightPoints(position);
+        _nav.Stop();
+        if (!_nav.MoveAlong(new List<Vector3>(points)))
+        {
+            _log.Warning("[Tuer] Gerade Strecke konnte nicht gestartet werden.");
+            _millDoorReal = null;
+            Finish(AccessibilityStrings.MillDoorBlocked, "Tuer geradeaus nicht gestartet");
+            return;
+        }
+
+        _destPosition = real;
+        _stopRange = _millDoorStop;
+        _targetId = _millDoorTargetId;
+        _millDoorReal = null;
+        _millDoorResume = true;
+        _trailEnd = GorgagneDoor.Inside;
+        _trailLength = PathLength(points);
+        _trailArrivalOverride = GorgagneDoor.EntryMetres;
+        _trailWaypointsSeen = points.Length;
+        _trailStartedAt = DateTime.UtcNow;
+        _phase = Phase.TrailWalking;
+        _lastPosition = position;
+        _lastMoveAt = _trailStartedAt;
+        _startTerritory = (ushort)_clientState.TerritoryType;
+
+        _log.Info($"[Tuer] Geradeaus ({Fmt(points[0])}) -> ({Fmt(GorgagneDoor.Inside)}), danach ({Fmt(real)}).");
+        _tolk.SpeakInterrupt(AccessibilityStrings.MillDoorStraight(_targetName));
+    }
+
+    /// <summary>
+    /// Walks the recorded mill stair on the ground. The door has already been
+    /// crossed, or the player is already past it. The list is the pathfind from
+    /// 2026-10-23 12:31: north, down, then south to the fight stand.
+    /// Arrival requires that stand's own storey.
+    /// </summary>
+    private void StartRecordedLower(Vector3 position, Vector3 quest, float stopRange, ulong targetId)
+    {
+        var points = GorgagneDoor.StairFrom(position);
+        var end = points[^1];
+        _nav.Stop();
+        // Ground, not fly. FollowPath refuses to move when the next point is
+        // even slightly higher and the character is not mounted. The top of this
+        // stair rises about 0.2 m. Ground mode follows each point on the floor.
+        // The arrival check below still refuses the upper storey.
+        if (!_nav.MoveAlong(points, fly: false))
+        {
+            _log.Warning("[Treppe] Aufgezeichnete Treppe konnte nicht gestartet werden.");
+            Finish(AccessibilityStrings.RecordedPointBlocked(_targetName), "Treppe nicht gestartet");
+            return;
+        }
+
+        _recordedLowerQuest = quest;
+        _recordedLowerStop = stopRange;
+        _recordedLowerTargetId = targetId;
+        _recordedLower = true;
+        _destPosition = end;
+        _stopRange = GorgagneDoor.FightRadius;
+        _targetId = 0;
+        _trailEnd = end;
+        _trailLength = PathLength(points);
+        _trailArrivalOverride = GorgagneDoor.FightRadius;
+        _trailWaypointsSeen = points.Count;
+        _trailStartedAt = DateTime.UtcNow;
+        _phase = Phase.TrailWalking;
+        _lastPosition = position;
+        _lastMoveAt = _trailStartedAt;
+        _startTerritory = (ushort)_clientState.TerritoryType;
+
+        _log.Info($"[Treppe] {points.Count} Punkte nach ({Fmt(end)}).");
+        _tolk.SpeakInterrupt(AccessibilityStrings.MillStair(_targetName));
     }
 
     /// <summary>
@@ -1923,7 +2564,7 @@ public sealed class AutoWalkService : IDisposable
         var direction = RouteService.CompassWord(_objectTable.LocalPlayer?.Position ?? _destPosition, _destPosition);
         _tolk.SpeakInterrupt(AccessibilityStrings.WalkMeshEndsHere(distance, direction));
         var player = _objectTable.LocalPlayer;
-        if (player != null) FacingService.FaceTowards(player, _destPosition);
+        if (player != null) FacingService.FaceTowards(player, LookGoal(_destPosition));
         return true;
     }
 
@@ -1979,7 +2620,15 @@ public sealed class AutoWalkService : IDisposable
         {
             _log.Warning($"[Nav] Auto-Lauf: Spur verloren, vnavmesh routet selbst " +
                          $"(restWp={remaining}, vorher {_trailWaypointsSeen}, wegsuche={_nav.PathfindInProgress}).");
-            Finish(AccessibilityStrings.TrailLost, "Spur von vnavmesh überschrieben");
+            var recorded = _recordedLower;
+            var door = _millDoorResume;
+            _recordedLower = false;
+            _millDoorResume = false;
+            _trailArrivalOverride = null;
+            Finish(recorded ? AccessibilityStrings.RecordedPointBlocked(_targetName)
+                    : door ? AccessibilityStrings.MillDoorBlocked
+                    : AccessibilityStrings.TrailLost,
+                   "Spur von vnavmesh überschrieben");
             return;
         }
         _trailWaypointsSeen = remaining;
@@ -1988,14 +2637,65 @@ public sealed class AutoWalkService : IDisposable
         // crossing is behind us and the normal walk takes over from here. The
         // empty-list case is only trusted after a moment: FollowPath drops
         // waypoints it considers already reached in its first update.
-        if (toEnd <= TrailArrival ||
-            (remaining == 0 && (now - _trailStartedAt).TotalSeconds > TrailSettleS))
+        var arrived = toEnd <= TrailArrival
+            || (remaining == 0 && (now - _trailStartedAt).TotalSeconds > TrailSettleS);
+        // The loose trail range can be met while still above the far end - and on
+        // a crossing that DROPS, that is the moment the character is in the air.
+        // Handing over then started the next pathfind mid-fall: vnavmesh snapped
+        // the start to the ground above, routed 272 m around and pushed the
+        // character into the rock below the ledge (log 2026-11-28 11:04:48,
+        // Aimebert bridge, "Spur zu Ende" 0,44 s after the start at 3,4 m). The far
+        // end only counts on its own height; the stall check below still ends a
+        // crossing that never gets there.
+        if (FloorGap.IsOtherStorey(player.Position.Y, _trailEnd.Y))
+            arrived = false;
+        if (arrived)
         {
             _log.Info($"[Nav] Auto-Lauf: Spur zu Ende (dist zum Spur-Ende={toEnd:F1}, " +
                       $"Ankunftsmass={TrailArrival:F1}, Spurlaenge={_trailLength:F1}, restWp={remaining}), " +
                       "normaler Lauf geht weiter.");
-            _tolk.SpeakInterrupt(AccessibilityStrings.TrailFinished);
+            var recorded = _recordedLower;
+            var resumeDoor = _millDoorResume;
+            _recordedLower = false;
+            _millDoorResume = false;
+            _trailArrivalOverride = null;
             _nav.Stop();
+            if (recorded)
+            {
+                if (FloorGap.IsOtherStorey(player.Position.Y, _trailEnd.Y))
+                {
+                    Finish(AccessibilityStrings.RecordedPointBlocked(_targetName),
+                           "Punkt nicht auf seiner Hoehe");
+                    return;
+                }
+
+                var quest = _recordedLowerQuest;
+                var stop = _recordedLowerStop;
+                var id = _recordedLowerTargetId;
+                _millDoorDone = true;
+                Begin(quest, _targetName, stop, id, fresh: true);
+                return;
+            }
+
+            if (resumeDoor)
+            {
+                // The door ends on the upper floor. The next recorded coordinate
+                // is the stair down to the fight. _millDoorDone keeps the
+                // continuation from walking back out to the door.
+                _millDoorDone = true;
+                StartRecordedLower(player.Position, _destPosition, _stopRange, _targetId);
+                return;
+            }
+
+            // More crossings in the chain: walk to the next one. Said once at the
+            // next crossing itself (BridgeCrossing), not here as well.
+            if (_remainingLegs.Count > 0)
+            {
+                Begin(_destPosition, _targetName, _stopRange, _targetId, fresh: false, leg: _remainingLegs.Dequeue());
+                return;
+            }
+
+            _tolk.SpeakInterrupt(AccessibilityStrings.TrailFinished);
             Begin(_destPosition, _targetName, _stopRange, _targetId, fresh: false);
             return;
         }
@@ -2012,7 +2712,15 @@ public sealed class AutoWalkService : IDisposable
         if ((now - _lastMoveAt).TotalSeconds > StallS)
         {
             _log.Info($"[Nav] Auto-Lauf: auf der Spur festgesteckt, noch {toEnd:F1} m bis zum Spur-Ende.");
-            Finish(AccessibilityStrings.TrailLost, "auf der Spur festgesteckt");
+            var recordedStuck = _recordedLower;
+            var doorStuck = _millDoorResume;
+            _recordedLower = false;
+            _millDoorResume = false;
+            _trailArrivalOverride = null;
+            Finish(recordedStuck ? AccessibilityStrings.RecordedPointBlocked(_targetName)
+                    : doorStuck ? AccessibilityStrings.MillDoorBlocked
+                    : AccessibilityStrings.TrailLost,
+                   "auf der Spur festgesteckt");
         }
     }
 
@@ -2096,6 +2804,18 @@ public sealed class AutoWalkService : IDisposable
             Vector3.Distance(playerPosition, _destPosition) > _stopRange + NoApproachMinDistance)
         {
             _log.Info("[Nav] Pfad besteht nur aus dem angehängten Ziel - keine Routen-Vorschau.");
+            return;
+        }
+
+        // Cut short (TryBridgePartialPath): the last entry is vnavmesh's appended
+        // wish, not a place the path goes. Describing it announced a climb that
+        // does not exist ("8 Meter nach Osten, dabei 16 Meter aufwaerts", log
+        // 2026-11-28 00:15). Describe only the real part and say that it ends short.
+        if (_pathShortfall is { } shortfall && waypoints.Count >= 2)
+        {
+            var real = waypoints.Take(waypoints.Count - 1).ToList();
+            _tolk.Speak(_routes.DescribeRoute(_targetName, real, playerPosition)
+                        + AccessibilityStrings.RouteEndsShort(shortfall));
             return;
         }
 

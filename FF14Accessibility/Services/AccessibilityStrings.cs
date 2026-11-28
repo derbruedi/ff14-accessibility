@@ -702,6 +702,15 @@ public static partial class AccessibilityStrings
         return category.Length > 0 ? $"{category}: {withLevel}" : withLevel;
     }
 
+    /// <summary>Gesagt, wenn der kurze Instanz-Satz an die Stelle der Weltliste tritt.
+    /// Der Name ist die erste Kategorie dieses Satzes, ausgeliefert Quest-Ziele.</summary>
+    public static string CategorySetInstance(string label) =>
+        L($"Instanz. {label}.", $"Instance. {label}.", $"Инстанс. {label}.");
+
+    /// <summary>Gesagt, wenn die Weltliste nach einer Instanz wieder gilt.</summary>
+    public static string CategorySetWorld(string label) =>
+        L($"Welt. {label}.", $"World. {label}.", $"Мир. {label}.");
+
     // The word "Kategorie"/"Category" is deliberately NOT spoken in front of the
     // name (user 2026-08-04): the player just pressed the category key, so the
     // context is already clear - only the name carries information. The chat
@@ -3303,6 +3312,23 @@ public static partial class AccessibilityStrings
         L($"Ich komme nicht weiter, {blocker} steht im Weg. Noch {MetersRemaining(distance)}. Auto-Lauf beendet.", $"I cannot get any further, {blocker} is in the way. {MetersRemaining(distance)} remaining. Auto-walk ended.", $"Дальше не пройти, {blocker} мешает. Осталось {MetersRemaining(distance)}. Автобег завершён.");
     public static string NoPathTo(string name, string hint) =>
         L($"Kein Weg zu {name} gefunden.{hint}", $"No path to {name} found.{hint}", $"Путь к {name} не найден.{hint}");
+    /// <summary>The walkable mesh around the player has no connection to the
+    /// target at all - said at once, before any step, instead of a route.</summary>
+    public static string NoMeshConnection(string name, float distance, string direction) =>
+        L($"Kein Weg zu {name}: das Wegenetz verbindet deinen Standort nicht mit dem Ziel. Es liegt {MetersRemaining(distance)} nach {direction}.",
+          $"No path to {name}: the navigation mesh does not connect where you stand to the target. It is {MetersRemaining(distance)} to the {direction}.",
+          $"Пути к {name} нет: навигационная сетка не связывает твоё место с целью. Она в {MetersRemaining(distance)} на {direction}.");
+    /// <summary>Appended to a route preview whose path ends short of the target.</summary>
+    public static string RouteEndsShort(float shortfall) =>
+        L($" Das Wegenetz reicht nicht bis zum Ziel, der Weg endet {MetersRemaining(shortfall)} davor.",
+          $" The navigation mesh does not reach the target; the path ends {MetersRemaining(shortfall)} short of it.",
+          $" Навигационная сетка не доходит до цели, путь кончается за {MetersRemaining(shortfall)} до неё.");
+    /// <summary>Appended where the mesh ends short of the target and no trail of
+    /// ours exists there yet. Names the configured recording key.</summary>
+    public static string RecordTrailHint(string key) =>
+        L($" Wenn du den Weg dorthin kennst, lauf ihn einmal selbst ab: {key} startet und beendet die Aufzeichnung einer Spur. Danach nehme ich sie.",
+          $" If you know the way there, walk it once yourself: {key} starts and stops recording a trail. I will use it after that.",
+          $" Если знаешь дорогу туда, пройди её один раз сам: {key} начинает и заканчивает запись дорожки. Потом я буду её использовать.");
     /// <summary>
     /// Appended to the stuck message in a housing ward. Names the cause AND the
     /// one-line remedy, because neither is the player's doing: the mesh vnavmesh
@@ -3342,6 +3368,75 @@ public static partial class AccessibilityStrings
                  $"{flat} Из них {metres:F0} метров {(rise > 0 ? "вверх" : "вниз")} - " +
                  $"цель {(rise > 0 ? "над тобой" : "под тобой")}.");
     }
+
+    /// <summary>Walk starts toward a measured opening onto the destination storey.
+    /// The opening is not the quest. Arrival uses <see cref="DescentHere"/>.</summary>
+    public static string WalkingToDescent(string name) =>
+        L($"Laufe zum Abgang von {name}.", $"Walking to the way down to {name}.", $"Иду к спуску к {name}.");
+
+    /// <summary>No opening to the destination storey was measured. The walk stays
+    /// on this floor. This does not tell the player to search the walls.</summary>
+    public static string WalkingToNoStoreyLink(string name, float rise) =>
+        L($"Keinen {StoreyLinkWord(rise)} gemessen. Laufe auf diesem Boden Richtung {name}.{TargetHeight(rise)}",
+          $"No {StoreyLinkWordEn(rise)} measured. Walking on this floor toward {name}.{TargetHeight(rise)}",
+          $"Переход между этажами не измерен. Иду по этому полу к {name}.{TargetHeight(rise)}");
+
+    /// <summary>The player is at the measured opening. Names the remaining
+    /// horizontal gap and the height. Does not say the quest was reached.</summary>
+    public static string DescentHere(string name, float flatMetres, string direction, float rise) =>
+        L($"Abgang. {name} liegt noch {flatMetres:F0} Meter {direction}.{TargetHeight(rise)}",
+          $"Way down. {name} is still {flatMetres:F0} meters {direction}.{TargetHeight(rise)}",
+          $"Спуск. {name} ещё в {flatMetres:F0} метрах, направление {direction}.{TargetHeight(rise)}");
+
+    /// <summary>The floor was measured and no opening reaches the destination storey.</summary>
+    public static string NoStoreyLinkMeasured(string name, float flatMetres, string direction, float rise) =>
+        L($"Keinen {StoreyLinkWord(rise)} auf die Höhe von {name} gemessen. Noch {flatMetres:F0} Meter {direction}.{TargetHeight(rise)}",
+          $"No {StoreyLinkWordEn(rise)} to the height of {name} was measured. {flatMetres:F0} meters {direction} left.{TargetHeight(rise)}",
+          $"Переход на высоту {name} не измерен. Осталось {flatMetres:F0} метров, направление {direction}.{TargetHeight(rise)}");
+
+    /// <summary>
+    /// The next coordinate written down for this step. Not a measured opening
+    /// and not the quest itself. <paramref name="rise"/> is signed.
+    /// </summary>
+    public static string RecordedPointWalk(string name, float flatMetres, string direction, float rise) =>
+        L($"Laufe den eingetragenen Punkt von {name}. Noch {flatMetres:F0} Meter {direction}.{TargetHeight(rise)}",
+          $"Walking the recorded point for {name}. {flatMetres:F0} meters {direction} left.{TargetHeight(rise)}",
+          $"Иду к записанной точке для {name}. Осталось {flatMetres:F0} метров, направление {direction}.{TargetHeight(rise)}");
+
+    /// <summary>The straight walk to the recorded point was dropped or the character stopped.</summary>
+    public static string RecordedPointBlocked(string name) =>
+        L($"Den eingetragenen Punkt von {name} erreiche ich nicht. Lauf beendet.",
+          $"I cannot reach the recorded point for {name}. Walk ended.",
+          $"Записанную точку для {name} не достичь. Бег завершён.");
+
+    /// <summary>The walk is going to the mill door, not to the quest trigger yet.</summary>
+    public static string MillDoorApproach(string name) =>
+        L($"Laufe zur Tür von {name}.", $"Walking to the door for {name}.", $"Иду к двери для {name}.");
+
+    /// <summary>The short same-floor straight piece through the mill door. North, about 7 m.</summary>
+    public static string MillDoorStraight(string name) =>
+        L($"Durch die Tür von {name}, sieben Meter geradeaus nach Norden.",
+          $"Through the door for {name}, seven metres straight north.",
+          $"Через дверь для {name}, семь метров прямо на север.");
+
+    /// <summary>
+    /// The recorded mill stair after the door. North on the upper floor, then down.
+    /// Not a claim that the fight has started.
+    /// </summary>
+    public static string MillStair(string name) =>
+        L($"Laufe die Treppe zu {name}. Erst nach Norden, dann nach unten.",
+          $"Walking the stairs to {name}. North first, then down.",
+          $"Иду по лестнице к {name}. Сначала на север, потом вниз.");
+
+    /// <summary>The straight door piece was dropped or the character stopped on it.</summary>
+    public static string MillDoorBlocked =>
+        L("Durch die Tür komme ich nicht. Lauf beendet.",
+          "I cannot get through the door. Walk ended.",
+          "Через дверь не пройти. Бег завершён.");
+
+    private static string StoreyLinkWord(float rise) => rise > 0f ? "Aufgang" : "Abgang";
+
+    private static string StoreyLinkWordEn(float rise) => rise > 0f ? "way up" : "way down";
     /// <summary>Refuses a walk that would not move the character at all.</summary>
     public static string AlreadyAtTarget(string name) =>
         L($"Du bist schon bei {name}.", $"You are already at {name}.", $"Ты уже у {name}.");

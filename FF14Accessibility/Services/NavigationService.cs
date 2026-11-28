@@ -270,30 +270,47 @@ public sealed class NavigationService
         PollHuntTargetInRange(player);
         PollAimAtSelection();
 
-        // [Tiefes Gewoelbe] Das Betreten oder Verlassen tauscht den gesamten
-        // Kategoriensatz, also faengt der Browser von vorne an, statt auf dem Index zu
-        // landen, den der andere Satz hinterlassen hat. Hier wird ausserdem der
-        // Ebenen-Schnappschuss geholt - ein reiner Lesevorgang, der nur ins Log
-        // schreibt (siehe DeepDungeonFloor).
+        // Der Gewoelbe-Leser laeuft vor der Satzwahl: IsActive muss schon den
+        // Frame sehen, in dem die Ebene beginnt. Poll schreibt nur ins Log.
         if (DeepDungeon != null)
-        {
-            var deepNow = DeepDungeon.IsActive;
-            if (deepNow != _deepCategoriesActive)
-            {
-                _deepCategoriesActive = deepNow;
-                _categoryIndex = 0;
-                _cycleIndex = -1;
-                SelectedQuestDestination  = null;
-                SelectedPlaceDestination  = null;
-                SelectedObjectDestination = null;
-                SelectedHuntTarget        = null;
-
-                SelectedBlueMagicTarget   = null;
-                SelectedBeastTarget       = null;
-                _log.Info($"[Nav] Kategoriensatz gewechselt: {(deepNow ? "Tiefes Gewoelbe" : "Welt")}.");
-            }
             DeepDungeon.Poll(player);
+
+        // Welt, Instanz und Gewoelbe tauschen den ganzen Satz. Der Index des
+        // anderen Satzes wuerde sonst auf eine Kategorie zeigen, die es hier
+        // nicht gibt. Die Ansage gibt es nur an der Instanzgrenze: dort ist der
+        // kurze Satz neu, und Quest-Ziele steht absichtlich vorn.
+        var browserSet = LiveBrowserSet();
+        var territoryId = _clientState.TerritoryType;
+        if (_appliedBrowserSet != browserSet)
+        {
+            var leftInstance = _appliedBrowserSet == BrowserSet.Instance
+                               && browserSet == BrowserSet.World;
+            var enteredInstance = browserSet == BrowserSet.Instance;
+            _appliedBrowserSet = browserSet;
+            _orderedCategories = null;
+            ClearMarkerSelection();
+            _ = Categories;
+            _log.Info($"[Nav] Kategoriensatz gewechselt: {BrowserSetName(browserSet)}.");
+            if (enteredInstance)
+                _tolk.SpeakInterrupt(AccessibilityStrings.CategorySetInstance(CurrentCategoryLabel));
+            else if (leftInstance)
+                _tolk.SpeakInterrupt(AccessibilityStrings.CategorySetWorld(CurrentCategoryLabel));
         }
+        else if (browserSet == BrowserSet.Instance
+                 && territoryId != 0
+                 && _instanceBrowserTerritory != 0
+                 && territoryId != _instanceBrowserTerritory)
+        {
+            // Zwei Auftragskampf-Gebiete hintereinander, zum Beispiel Tiefer Wald
+            // und danach Nordwald. Der Satz bleibt, die alte Auswahl gehoert
+            // aber zum vorigen Gebiet.
+            ClearMarkerSelection();
+            _log.Info($"[Nav] Instanzgebiet gewechselt: {_instanceBrowserTerritory} -> {territoryId}.");
+            _tolk.SpeakInterrupt(AccessibilityStrings.CategorySetInstance(CurrentCategoryLabel));
+        }
+
+        if (territoryId != 0)
+            _instanceBrowserTerritory = territoryId;
 
         // "Most recent choice wins": acquiring a game target with the game's OWN
         // keys (Tab, F1-F12, F, mouse click) drops any object-browser marker
@@ -622,7 +639,7 @@ public sealed class NavigationService
 
     // ── Objekt-Browser: mit einer Taste durch Objekte in der Nähe blättern ──
 
-    private static readonly ObjectKind[] AllBrowseKinds =
+    internal static readonly ObjectKind[] AllBrowseKinds =
     {
         ObjectKind.EventNpc, ObjectKind.BattleNpc, ObjectKind.Pc,
         ObjectKind.EventObj, ObjectKind.Treasure,
@@ -774,9 +791,9 @@ public sealed class NavigationService
     };
 
     /// <summary>
-    /// [Tiefes Gewoelbe] Der gerade gueltige Kategoriensatz. Der Wechsel zwischen beiden Saetzen wird in
-    /// <see cref="Update"/> erkannt, das jeden Frame laeuft; die Begrenzung hier ist nur
-    /// eine Absicherung, damit ein Index aus dem anderen Satz nie ausserhalb liest.
+    /// Der gerade gueltige Kategoriensatz. Der Wechsel wird in <see cref="Update"/>
+    /// erkannt; die Begrenzung hier ist nur eine Absicherung, damit ein Index aus
+    /// einem anderen Satz nie ausserhalb liest.
     ///
     /// SEIT 2026-08-26 GEHT DER SATZ DURCH DIE REIHENFOLGE DES SPIELERS: er darf
     /// die Kategorien im Einstellungsmenue sortieren und einzelne ganz
@@ -792,9 +809,9 @@ public sealed class NavigationService
     {
         get
         {
-            var deep = DeepDungeon?.IsActive == true;
-            if (_orderedCategories == null || _orderedForDeep != deep || _orderedStamp != _config.OrderStamp)
-                RebuildCategoryOrder(deep);
+            var set = LiveBrowserSet();
+            if (_orderedCategories == null || _orderedSet != set || _orderedStamp != _config.OrderStamp)
+                RebuildCategoryOrder(set);
 
             if (_categoryIndex >= _orderedCategories!.Length) _categoryIndex = 0;
             return _orderedCategories;
@@ -810,20 +827,96 @@ public sealed class NavigationService
     /// Gegenstand aus einer Kategorie, die er nie gewaehlt hat. Von vorn
     /// anzufangen ist der einzige Zustand, der nach dem Umsortieren noch stimmt.
     /// </summary>
-    private void RebuildCategoryOrder(bool deep)
+    private void RebuildCategoryOrder(BrowserSet set)
     {
-        var set    = deep ? DeepDungeonCategories        : WorldCategories;
-        var order  = deep ? _config.DeepCategoryOrder    : _config.ObjectCategoryOrder;
-        var hidden = deep ? _config.DeepCategoryHidden   : _config.ObjectCategoryHidden;
+        var (source, order, hidden) = CategoryLists(set);
 
-        _orderedCategories = ListOrder.Apply(set, CategoryKey, order, hidden).ToArray();
-        _orderedForDeep = deep;
+        _orderedCategories = ListOrder.Apply(source, CategoryKey, order, hidden).ToArray();
+        _orderedSet = set;
         _orderedStamp = _config.OrderStamp;
         _categoryIndex = 0;
         _cycleIndex = -1;
 
-        _log.Info($"[Browser] Kategoriensatz neu geordnet ({(deep ? "Gewölbe" : "Welt")}): " +
-                  $"{_orderedCategories.Length} von {set.Length} sichtbar.");
+        _log.Info($"[Browser] Kategoriensatz neu geordnet ({BrowserSetName(set)}): " +
+                  $"{_orderedCategories.Length} von {source.Length} sichtbar.");
+    }
+
+    /// <summary>Welcher Satz gerade gilt, und welche gespeicherte Reihenfolge dazu gehoert.</summary>
+    private ((NavCategory Cat, ObjectKind[]? Kinds)[] Source, List<string> Order, List<string> Hidden) CategoryLists(BrowserSet set)
+        => set switch
+        {
+            BrowserSet.Deep => (DeepDungeonCategories, _config.DeepCategoryOrder, _config.DeepCategoryHidden),
+            BrowserSet.Instance => (InstanceCategorySet.Entries, _config.InstanceCategoryOrder, _config.InstanceCategoryHidden),
+            _ => (WorldCategories, _config.ObjectCategoryOrder, _config.ObjectCategoryHidden),
+        };
+
+    private enum BrowserSet { World, Instance, Deep }
+
+    /// <summary>Gewoelbe schlaegt Instanz, Instanz schlaegt Welt.
+    /// Territorium 0 ist der Ladebildschirm: der letzte Satz bleibt, sonst
+    /// sagt der Wechsel kurz "Welt" und gleich darauf wieder "Instanz".</summary>
+    private BrowserSet LiveBrowserSet()
+    {
+        if (DeepDungeon?.IsActive == true) return BrowserSet.Deep;
+        if (_clientState.TerritoryType == 0)
+            return _appliedBrowserSet ?? BrowserSet.World;
+        return IsClosedInstanceTerritory() ? BrowserSet.Instance : BrowserSet.World;
+    }
+
+    private static string BrowserSetName(BrowserSet set) => set switch
+    {
+        BrowserSet.Deep => "Gewölbe",
+        BrowserSet.Instance => "Instanz",
+        _ => "Welt",
+    };
+
+    /// <summary>
+    /// Liest das aktuelle Territorium einmal je Zonenwechsel. Eine fehlende Zeile
+    /// oder ein wurfender Aufruf laesst die Weltliste stehen: ohne Lesen duerfen
+    /// Kategorien nicht verschwinden.
+    /// </summary>
+    private bool IsClosedInstanceTerritory()
+    {
+        var territoryId = _clientState.TerritoryType;
+        if (territoryId == 0) return false;
+        if (territoryId == _instanceTerritoryId) return _instanceTerritoryClosed;
+
+        _instanceTerritoryId = territoryId;
+        _instanceTerritoryClosed = ReadClosedInstance(territoryId);
+        return _instanceTerritoryClosed;
+    }
+
+    private bool ReadClosedInstance(uint territoryId)
+    {
+        try
+        {
+            var sheet = _data.GetExcelSheet<Lumina.Excel.Sheets.TerritoryType>();
+            if (sheet == null || !sheet.TryGetRow(territoryId, out var row))
+            {
+                _log.Info($"[Browser] Territorium {territoryId} nicht im Blatt. Weltsatz.");
+                return false;
+            }
+
+            var questBattle = row.QuestBattle.RowId;
+            uint contentType = 0;
+            var cfcId = row.ContentFinderCondition.RowId;
+            if (cfcId != 0)
+            {
+                var conditions = _data.GetExcelSheet<Lumina.Excel.Sheets.ContentFinderCondition>();
+                if (conditions != null && conditions.TryGetRow(cfcId, out var condition))
+                    contentType = condition.ContentType.RowId;
+            }
+
+            var closed = InstanceCategorySet.Applies(questBattle, contentType);
+            _log.Info($"[Browser] Territorium {territoryId}: Questkampf={questBattle}, " +
+                      $"Inhaltsart={contentType}, Satz={(closed ? "Instanz" : "Welt")}.");
+            return closed;
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, $"[Browser] Territorium {territoryId} nicht lesbar. Weltsatz.");
+            return false;
+        }
     }
 
     /// <summary>Der gespeicherte Schluessel einer Kategorie: der Enum-NAME, nie
@@ -840,16 +933,18 @@ public sealed class NavigationService
     {
         get
         {
-            var deep = DeepDungeon?.IsActive == true;
-            var set   = deep ? DeepDungeonCategories     : WorldCategories;
-            var order = deep ? _config.DeepCategoryOrder : _config.ObjectCategoryOrder;
-            return ListOrder.Sort(set, CategoryKey, order).ConvertAll(static e => e.Cat);
+            var (source, order, _) = CategoryLists(LiveBrowserSet());
+            return ListOrder.Sort(source, CategoryKey, order).ConvertAll(static e => e.Cat);
         }
     }
 
-    /// <summary>Ob gerade der Gewoelbe-Satz gilt - das Einstellungsmenue sagt es im
-    /// Titel, damit der Spieler weiss, welche der beiden Listen er umsortiert.</summary>
-    internal bool DeepCategorySetActive => DeepDungeon?.IsActive == true;
+    /// <summary>Ob gerade der Gewoelbe-Satz gilt. Das Einstellungsmenue sagt es im
+    /// Titel, damit der Spieler weiss, welche Liste er umsortiert.</summary>
+    internal bool DeepCategorySetActive => LiveBrowserSet() == BrowserSet.Deep;
+
+    /// <summary>Ob gerade der Instanz-Satz gilt. Eigene Reihenfolge, siehe
+    /// <see cref="Configuration.InstanceCategoryOrder"/>.</summary>
+    internal bool InstanceCategorySetActive => LiveBrowserSet() == BrowserSet.Instance;
 
     /// <summary>Die gesprochene Beschriftung einer Kategorie, in der aktiven
     /// Sprache. Oeffentlich, weil das Einstellungsmenue dieselben Namen braucht,
@@ -899,16 +994,27 @@ public sealed class NavigationService
     /// </summary>
     internal Func<uint, AetherWalkReport>? AetherWalks { get; set; }
 
-    /// <summary>[Tiefes Gewoelbe] Ob der Gewoelbe-Satz im vorigen Frame galt, damit das Betreten oder
-    /// Verlassen eines Gewoelbes den Browser zuruecksetzen kann.</summary>
-    private bool _deepCategoriesActive;
-
     /// <summary>Der sortierte und gefilterte Kategoriensatz, oder null solange er
     /// noch nie gebraucht wurde. Siehe <see cref="Categories"/>.</summary>
     private (NavCategory Cat, ObjectKind[]? Kinds)[]? _orderedCategories;
 
-    /// <summary>Fuer welchen der beiden Saetze <see cref="_orderedCategories"/> gilt.</summary>
-    private bool _orderedForDeep;
+    /// <summary>Fuer welchen Satz <see cref="_orderedCategories"/> gebaut wurde.</summary>
+    private BrowserSet _orderedSet;
+
+    /// <summary>Der Satz, den <see cref="Update"/> dem Spieler schon angesagt hat.
+    /// Null bis zum ersten Frame mit einem Spieler.</summary>
+    private BrowserSet? _appliedBrowserSet;
+
+    /// <summary>Letztes Territorium, fuer das der Instanz-Satz schon galt.
+    /// 0 heisst: noch keins gesehen.</summary>
+    private uint _instanceBrowserTerritory;
+
+    /// <summary>Territorium, fuer das <see cref="_instanceTerritoryClosed"/> gilt.
+    /// 0 heisst: noch nicht gelesen.</summary>
+    private uint _instanceTerritoryId;
+
+    /// <summary>Ob das gecachte Territorium den kurzen Instanz-Satz bekommt.</summary>
+    private bool _instanceTerritoryClosed;
 
     /// <summary>Der Konfigurations-Stempel, mit dem <see cref="_orderedCategories"/>
     /// gebaut wurde. Startet auf einem Wert, den kein gespeicherter Stempel treffen
@@ -1092,9 +1198,9 @@ public sealed class NavigationService
         _huntSearch = null;
         if (!HuntTargetInZone(target) || target.TerritoryId == 0) return;
 
-        var spawns = target.MapId != 0
-            ? HuntSpawns?.Find(target.BNpcNameId, target.TerritoryId) ?? []
-            : [];
+        var (spawns, spawnSource) = target.MapId != 0 && HuntSpawns != null
+            ? HuntSpawns.FindWithSource(target.BNpcNameId, target.TerritoryId)
+            : (Array.Empty<HuntSpawnPoint>(), string.Empty);
         if (!HuntSpawnCatalog.TrySelectParts(
                 spawns,
                 (x, y) => _places.MapCoordToWorldOnMap(target.MapId, x, y),
@@ -1115,7 +1221,7 @@ public sealed class NavigationService
         };
         if (fromSpawns)
         {
-            _log.Info($"[Jagd] '{target.MonsterName}' {parts.Count} Standorte, " +
+            _log.Info($"[Jagd] '{target.MonsterName}' {parts.Count} Standorte ({spawnSource}), " +
                       $"naechster {Distance2D(playerPosition, parts[0].Centre):F0} m.");
             return;
         }
@@ -1126,7 +1232,8 @@ public sealed class NavigationService
 
         void NoteSpawn(HuntSpawnPoint spawn, Vector3 world)
         {
-            if (MathF.Abs(world.Z - spawn.WorldZ) <= 5f) return;
+            // Teamcraft points carry no world Z (NaN) - nothing to cross-check.
+            if (float.IsNaN(spawn.WorldZ) || MathF.Abs(world.Z - spawn.WorldZ) <= 5f) return;
             _log.Info($"[Jagd] Standort-Kontrolle '{target.MonsterName}' " +
                       $"Karte {spawn.MapX:0.0}/{spawn.MapY:0.0}: Welt-Z {world.Z:F1}, Liste {spawn.WorldZ:F1}.");
         }
@@ -1330,6 +1437,23 @@ public sealed class NavigationService
 
     private int _categoryIndex;
     private int _cycleIndex = -1;
+
+    /// <summary>Vergisst die laufende Browser-Auswahl. Ein Satzwechsel wuerde sie
+    /// sonst auf eine Kategorie zeigen lassen, die es im neuen Satz nicht gibt.</summary>
+    private void ClearMarkerSelection()
+    {
+        _categoryIndex = 0;
+        _cycleIndex = -1;
+        SelectedQuestDestination = null;
+        SelectedPlaceDestination = null;
+        SelectedObjectDestination = null;
+        SelectedHuntTarget = null;
+        SelectedBlueMagicTarget = null;
+        SelectedBeastTarget = null;
+        SelectedDutyEntrance = null;
+        SelectedDungeonStep = null;
+        _selectedGatherSpot = null;
+    }
 
     /// <summary>Switches to the next object category and announces its object count.</summary>
     public void NextCategory() => CycleCategory(+1);
@@ -1700,6 +1824,7 @@ public sealed class NavigationService
                 ? DescribeGatheringPoint(obj)
                 : _objectNames.Describe(obj),
             obj.Position, obj.ObjectKind);
+        AimAt(player, obj.Position);
 
         // Audit probe: the game may REFUSE the change (SetHardTarget returns
         // bool, Dalamud discards it; rejections seen in log 2026-07-10 16:39
@@ -1809,6 +1934,7 @@ public sealed class NavigationService
         SelectedObjectDestination = row.Walkable is { } point
             ? new ObjectDestination(ulong.MaxValue, AccessibilityStrings.DeepRoomName(row.Index), point)
             : null;
+        if (row.Walkable is { } room) AimAt(player, room);
 
         // Entfernung und Richtung, in derselben Form und Reihenfolge wie in jeder
         // anderen Kategorie - der Raum hat jetzt eine echte Position, es gibt also
@@ -1865,13 +1991,15 @@ public sealed class NavigationService
             SelectedObjectDestination = null;
             _ownSelectionId = 0;
             SelectedQuestDestination = dest;
+            AimAt(player, dest.Position);
 
             var story = AccessibilityStrings.QuestKindPrefix(dest.Kind);
             var level = dest.Level > 0 ? AccessibilityStrings.LevelPrefix(dest.Level) : string.Empty;
+            var height = TriggerHeight(dest, player);
             var text = $"{AccessibilityStrings.LeveRolePrefix(QuestMarkerRole.QuestTrigger)}" +
                        $"{level}{story}{dest.QuestName}, " +
                        $"{FormatDistance(pick.Dist)}, {CalculateDirection(player, dest.Position)}" +
-                       $"{GoalCircleHint(dest, player)}. " +
+                       $"{GoalCircleHint(dest, player)}. {height}" +
                        $"{AccessibilityStrings.Counter(_cycleIndex + 1, count)}.";
             _log.Info($"[Nav] Quest-Auslöser: {text}");
             _tolk.SpeakInterrupt(text);
@@ -1886,6 +2014,7 @@ public sealed class NavigationService
             obj.GameObjectId,
             _objectNames.Describe(obj),
             obj.Position, obj.ObjectKind);
+        AimAt(player, obj.Position);
 
         var actualId = _targetManager.Target?.GameObjectId ?? 0;
         var rejected = actualId != obj.GameObjectId;
@@ -1920,6 +2049,7 @@ public sealed class NavigationService
         _cycleIndex = BrowserTargetSelection.NextIndex(_cycleIndex, direction, count);
         var dest = dests[_cycleIndex];
         SelectedQuestDestination = dest;
+        if (dest.InCurrentZone) AimAt(player, dest.Position);
 
         // Marker tooltip often carries the objective ("Mit X sprechen") -
         // append it when it adds information beyond the quest name.
@@ -1959,10 +2089,11 @@ public sealed class NavigationService
         string text;
         if (dest.InCurrentZone)
         {
+            var height = TriggerHeight(dest, player);
             text = $"{role}{level}{story}{dest.QuestName}{unlock}{todo}, " +
                    $"{FormatDistance(Vector3.Distance(player.Position, dest.Position))}, " +
                    $"{CalculateDirection(player, dest.Position)}" +
-                   $"{GoalCircleHint(dest, player)}.{detail}";
+                   $"{GoalCircleHint(dest, player)}. {height}{detail}";
         }
         else
         {
@@ -2027,6 +2158,7 @@ public sealed class NavigationService
             // below already says what it is.
             Kind: QuestKind.Unknown,
             Level: fate.Level);
+        AimAt(player, fate.Position);
 
         // Name first, then level, then progress (user choice 2026-07-31), then
         // position - the same "content first, counter last" order as the other
@@ -2064,6 +2196,7 @@ public sealed class NavigationService
             InCurrentZone: inCurrentZone,
             Kind: QuestKind.Unknown,
             Level: 0);
+        if (inCurrentZone) AimAt(player, dest.Position);
 
         string text;
         if (inCurrentZone)
@@ -2340,6 +2473,7 @@ public sealed class NavigationService
 
         var dest = dests[_cycleIndex - enemies.Count];
         SelectedQuestDestination = dest;
+        if (dest.InCurrentZone) AimAt(player, dest.Position);
         // A marker is not an object: drop a leve enemy picked a keypress ago, or
         // Numpad 3 would still steer at the monster.
         SelectedObjectDestination = null;
@@ -2387,6 +2521,17 @@ public sealed class NavigationService
     }
 
     /// <summary>
+    /// Height sentence for a walk-in trigger. Map pins are not included:
+    /// their Y is not a floor. Empty when the player is already on that storey.
+    /// </summary>
+    private static string TriggerHeight(QuestDestination dest, IGameObject player)
+    {
+        if (dest.Role != QuestMarkerRole.QuestTrigger) return string.Empty;
+        var height = AccessibilityStrings.TargetHeight(dest.Position.Y - player.Position.Y);
+        return height.Length == 0 ? string.Empty : height.TrimStart() + " ";
+    }
+
+    /// <summary>
     /// Says whether the player stands INSIDE the marker's goal circle, and how
     /// far the edge still is when they do not.
     ///
@@ -2431,6 +2576,7 @@ public sealed class NavigationService
 
         SelectedObjectDestination = new ObjectDestination(
             obj.GameObjectId, _objectNames.Describe(obj), obj.Position, obj.ObjectKind);
+        AimAt(player, obj.Position);
 
         var actualId = _targetManager.Target?.GameObjectId ?? 0;
         var rejected = actualId != obj.GameObjectId;
@@ -2522,13 +2668,15 @@ public sealed class NavigationService
         var count = places.Count;
         _cycleIndex = BrowserTargetSelection.NextIndex(_cycleIndex, direction, count);
         var place = places[_cycleIndex];
-        SelectedPlaceDestination = place;
 
-        // Direction uses X/Z only - the placeholder Y does not affect it.
-        // NOTE: place.TypeLabel is still German here - it is coupled to PlacesService
-        // comparison logic (IsAetherytePlace) and gets translated with that group.
-        // Standing at it? Then take it as the game target too, so it can be used.
-        var targeted = TryTargetMarkerObject(place);
+        // The map icon is not the crystal. Speak and remember the loaded
+        // object, or the walk stops on the icon (Moglingen, 14.2 m, 2026-10-31).
+        var crystal = MatchAetheryteObject(place);
+        var targeted = crystal != null && TryTargetMarkerObject(place);
+        if (crystal != null)
+            place = place with { Position = crystal.Position };
+        SelectedPlaceDestination = place;
+        AimAt(player, place.Position);
 
         var text = $"{place.Name}, {AccessibilityStrings.PlaceKindLabel(place.TypeLabel)}, " +
                    $"{FormatDistance(Distance2D(player.Position, place.Position))}, " +
@@ -2596,6 +2744,7 @@ public sealed class NavigationService
             InCurrentZone: inZone,
             Kind: QuestKind.Unknown,
             Level: 0);
+        if (inZone) AimAt(player, target.Position);
 
         string text;
         if (inZone)
@@ -2655,6 +2804,7 @@ public sealed class NavigationService
         SelectedPlaceDestination = new PlaceDestination(
             spot.Name, AccessibilityStrings.FishingSpotType, spot.Position,
             IsZoneTransition: false, TargetMapId: 0, IsWaterSpot: !spot.IsExact);
+        AimAt(player, spot.Position);
 
         var text = AccessibilityStrings.FishingSpotEntry(spot.Name, spot.Level) + ", " +
                    $"{FormatDistance(Distance2D(player.Position, spot.Position))}, " +
@@ -2701,6 +2851,7 @@ public sealed class NavigationService
             // stumm, die Ansage unten sagt selbst, was es ist.
             Kind: QuestKind.Unknown,
             Level: spot.Level);
+        if (inCurrentZone) AimAt(player, spot.Position);
 
         var typeName = GatheringService.ShortTypeName(spot.TypeName);
 
@@ -2861,6 +3012,7 @@ public sealed class NavigationService
                     $"{FormatDistance(Distance2D(player.Position, live.Position))}, " +
                     $"{CalculateDirection(player, live.Position)}.";
             if (_huntSearch != null) _huntSearch.Announced = true;
+            AimAt(player, live.Position);
         }
         else if (inZone && NextHuntSearchPart(player.Position) is { } part && part.Count > 1)
         {
@@ -2870,6 +3022,7 @@ public sealed class NavigationService
                         part.Name, part.Index, part.Count,
                         FormatDistance(Distance2D(player.Position, part.Position)),
                         CalculateDirection(player, part.Position));
+            AimAt(player, part.Position);
         }
         else if (inZone && target.Position is { } pos)
         {
@@ -2877,6 +3030,7 @@ public sealed class NavigationService
             text += ", " + (habitat.Length > 0 ? habitat + ", " : string.Empty) +
                     $"{FormatDistance(Distance2D(player.Position, pos))}, " +
                     $"{CalculateDirection(player, pos)}.";
+            AimAt(player, pos);
         }
         else if (inZone)
         {
@@ -3000,6 +3154,7 @@ public sealed class NavigationService
                     $"{FormatDistance(Distance2D(player.Position, live.Position))}, " +
                     $"{CalculateDirection(player, live.Position)}.";
             if (_huntSearch != null) _huntSearch.Announced = true;   // schon gesagt
+            AimAt(player, live.Position);
         }
         else if (target.InCurrentZone && NextHuntSearchPart(player.Position) is { } part
                  && (part.Count > 1 || HuntSearchFromSpawns))
@@ -3018,6 +3173,7 @@ public sealed class NavigationService
                 : AccessibilityStrings.HuntingSearchPart(
                     part.Name, part.Index, part.Count, distance, facing);
             text += ", " + (habitat.Length > 0 ? habitat + ", " : string.Empty) + piece;
+            AimAt(player, part.Position);
         }
         else if (target.InCurrentZone && target.Position is { } pos)
         {
@@ -3029,6 +3185,7 @@ public sealed class NavigationService
             text += ", " + (habitat.Length > 0 ? habitat + ", " : string.Empty) +
                     $"{FormatDistance(Distance2D(player.Position, pos))}, " +
                     $"{CalculateDirection(player, pos)}.";
+            AimAt(player, pos);
         }
         else
         {
@@ -3093,6 +3250,7 @@ public sealed class NavigationService
 
         if (entry.TerritoryTypeId == _clientState.TerritoryType)
         {
+            AimAt(player, entry.Position);
             text += $", {FormatDistance(Vector3.Distance(player.Position, entry.Position))}, " +
                     $"{CalculateDirection(player, entry.Position)}.";
         }
@@ -3160,6 +3318,7 @@ public sealed class NavigationService
 
         var step = steps[_cycleIndex];
         SelectedDungeonStep = step;
+        AimAt(player, step.Position);
 
         var text = AccessibilityStrings.DungeonStepEntry(
             step.Number,
@@ -3279,6 +3438,28 @@ public sealed class NavigationService
     private const float MarkerObjectMatchRange = 15f;
 
     /// <summary>
+    /// The loaded crystal behind this map icon, or null. The icon and the
+    /// crystal are not the same point. See <see cref="PlaceDestination.WalkSeed"/>.
+    /// </summary>
+    public Vector3? LoadedAetherytePosition(PlaceDestination place)
+        => MatchAetheryteObject(place)?.Position;
+
+    /// <summary>Nearest loaded aetheryte within <see cref="MarkerObjectMatchRange"/>
+    /// of the marker, or null when the crystal is not streamed in.</summary>
+    private Dalamud.Game.ClientState.Objects.Types.IGameObject? MatchAetheryteObject(PlaceDestination place)
+    {
+        if (!IsAetherytePlace(place)) return null;
+
+        return _objectTable
+            .Where(o => o.ObjectKind == ObjectKind.Aetheryte)
+            .Select(o => (Obj: o, Gap: Distance2D(o.Position, place.Position)))
+            .Where(x => x.Gap <= MarkerObjectMatchRange)
+            .OrderBy(x => x.Gap)
+            .Select(x => x.Obj)
+            .FirstOrDefault();
+    }
+
+    /// <summary>
     /// Targets the actual game object behind a map marker, when the game has it
     /// loaded. The marker categories browse map DATA - there is no object in
     /// them - so standing at an aetheryte left the player unable to use it
@@ -3292,19 +3473,12 @@ public sealed class NavigationService
     /// </summary>
     private bool TryTargetMarkerObject(PlaceDestination place)
     {
-        if (!IsAetherytePlace(place)) return false;
+        var match = MatchAetheryteObject(place);
+        if (match == null) return false;
 
-        var match = _objectTable
-            .Where(o => o.ObjectKind == ObjectKind.Aetheryte)
-            .Select(o => (Obj: o, Gap: Distance2D(o.Position, place.Position)))
-            .Where(x => x.Gap <= MarkerObjectMatchRange)
-            .OrderBy(x => x.Gap)
-            .FirstOrDefault();
-        if (match.Obj == null) return false;
-
-        var accepted = TargetFromBrowser(match.Obj);
-        _log.Info($"[Orte] Objekt zum Marker '{place.Name}': id={match.Obj.GameObjectId:X}, " +
-                  $"{match.Gap:F1} m vom Marker, anvisiert={accepted}");
+        var accepted = TargetFromBrowser(match);
+        _log.Info($"[Orte] Objekt zum Marker '{place.Name}': id={match.GameObjectId:X}, " +
+                  $"{Distance2D(match.Position, place.Position):F1} m vom Marker, anvisiert={accepted}");
         return accepted;
     }
 
@@ -3517,7 +3691,19 @@ public sealed class NavigationService
     public bool TargetFromBrowser(IGameObject obj)
     {
         _ownSelectionId = BrowserTargetSelection.Select(_targetManager, obj) ? obj.GameObjectId : 0;
+        if (_objectTable.LocalPlayer is { } player)
+            AimAt(player, obj.Position);
         return (_targetManager.Target?.GameObjectId ?? 0) == obj.GameObjectId;
+    }
+
+    /// <summary>
+    /// Turns character and camera toward a point that was just chosen.
+    /// A position of zero is an empty sheet slot, not a place to look.
+    /// </summary>
+    private void AimAt(IGameObject player, Vector3 point)
+    {
+        if (point == Vector3.Zero) return;
+        FacingService.FaceTowards(player, point);
     }
 
     public bool HasWorldObjectConfirmSelection()
@@ -3545,6 +3731,13 @@ public sealed class NavigationService
             candidate = ResolveSelectionObject();
         var system = FFXIVClientStructs.FFXIV.Client.Game.Control.TargetSystem.Instance();
         var hardBefore = _targetManager.Target?.GameObjectId ?? 0;
+        // The sight check uses where the camera looks, not where the path stopped.
+        // Turn first, from wherever the player is standing.
+        if (candidate != null && _objectTable.LocalPlayer is { } me)
+            FacingService.FaceTowards(me, candidate.Position);
+        var inView = system != null && candidate != null
+            ? system->IsObjectInViewRange((CSGameObject*)candidate.Address)
+            : false;
         var request = system != null && candidate != null
             ? BrowserTargetSelection.ConfirmWorldObject(_targetManager, candidate,
                 obj => system->InteractWithObject((CSGameObject*)obj.Address, checkLineOfSight: true))
@@ -3555,7 +3748,7 @@ public sealed class NavigationService
         _log.Info($"[Nav] World-object Confirm: object={candidate?.GameObjectId ?? 0:X}, " +
                   $"kind={candidate?.ObjectKind}, targetable={candidate?.IsTargetable}, distance={distance:F1}, " +
                   $"targetAccepted={request.TargetAccepted}, interactionRequested={request.Requested}, " +
-                  $"nativeResult={request.NativeResult:X}, hardBefore={hardBefore:X}, hardAfter={hardAfter:X}");
+                  $"inView={inView}, nativeResult={request.NativeResult:X}, hardBefore={hardBefore:X}, hardAfter={hardAfter:X}");
         if (request.Requested)
         {
             if (hardAfter == candidate!.GameObjectId) _ownSelectionId = hardAfter;
@@ -4537,6 +4730,28 @@ public sealed class NavigationService
     /// jeder gewoehnlichen Fuehrung.</summary>
     private Vector3? _walkCeilingDestination;
 
+    /// <summary>Real target when the guide was pointed at another storey.
+    /// Arrival must not say the quest was reached.</summary>
+    private Vector3? _walkFloorGapReal;
+
+    /// <summary>True when the guide is walking to a measured opening. See <see cref="_walkFloorGapReal"/>.</summary>
+    private bool _walkFloorGapDescent;
+
+    /// <summary>Real target while the guide is aimed at the mill door. Null otherwise.</summary>
+    private Vector3? _walkMillDoorReal;
+
+    /// <summary>Arrival range of the real target, restored after the door.</summary>
+    private float _walkMillDoorArrival;
+
+    /// <summary>True once the guide is on the straight piece through the door.</summary>
+    private bool _walkMillDoorStraight;
+
+    /// <summary>The guide is following the recorded mill stair, not a measured opening.</summary>
+    private bool _walkRecordedLower;
+
+    /// <summary>Index into <see cref="GorgagneDoor.Stair"/> while <see cref="_walkRecordedLower"/> is set.</summary>
+    private int _walkStairIndex;
+
     // Route state. A null route = straight-line guidance (the pre-V4.63 mode).
     private List<Vector3>? _route;
     private int _routeCursor;
@@ -4732,6 +4947,31 @@ public sealed class NavigationService
         return BeaconKind.Object;
     }
 
+    /// <summary>One line when the guide starts. A floor gap must not sound like
+    /// the quest itself is the point being reached.</summary>
+    private string GuideStartSpeech(float ceilingDetour)
+    {
+        if (_walkMillDoorReal != null)
+            return _walkMillDoorStraight
+                ? AccessibilityStrings.MillDoorStraight(_walkTargetName)
+                : AccessibilityStrings.MillDoorApproach(_walkTargetName);
+
+        if (_walkRecordedLower)
+            return AccessibilityStrings.MillStair(_walkTargetName);
+
+        if (_walkFloorGapReal is { } real)
+        {
+            var rise = real.Y - (_objectTable.LocalPlayer?.Position.Y ?? real.Y);
+            return _walkFloorGapDescent
+                ? AccessibilityStrings.WalkingToDescent(_walkTargetName) + AccessibilityStrings.TargetHeight(rise)
+                : AccessibilityStrings.WalkingToNoStoreyLink(_walkTargetName, rise);
+        }
+
+        return _walkCeilingDestination != null
+            ? AccessibilityStrings.WalkGuideOnBelowLedge(_walkTargetName, ceilingDetour)
+            : AccessibilityStrings.WalkGuideOn(_walkTargetName);
+    }
+
     private void StartWalkGuide(ulong targetId, string name, Vector3 destination, float arrivalRange)
     {
         // Steht das Ziel unter etwas Begehbarem, fuehrt der Peil-Ton sonst aufs
@@ -4740,7 +4980,52 @@ public sealed class NavigationService
         // beide Wege am selben Fleck ankommen.
         var ceilingDetour = 0f;
         _walkCeilingDestination = null;
-        if (AutoWalk is { } walk && walk.TryStepOutFromUnderCeiling(destination, out var ground, out var lift))
+        _walkFloorGapReal = null;
+        _walkFloorGapDescent = false;
+        _walkMillDoorReal = null;
+        _walkMillDoorStraight = false;
+        _walkRecordedLower = false;
+        _walkStairIndex = 0;
+        var guidePlayer = _objectTable.LocalPlayer;
+        if (guidePlayer != null
+            && GorgagneDoor.NeedsCrossing((ushort)_clientState.TerritoryType, guidePlayer.Position, destination))
+        {
+            _walkMillDoorReal = destination;
+            _walkMillDoorArrival = arrivalRange;
+            var atDoor = GorgagneDoor.OnRecordedSpan(guidePlayer.Position)
+                         || Vector3.Distance(guidePlayer.Position, GorgagneDoor.Outside) <= GorgagneDoor.EntryMetres;
+            destination = atDoor ? GorgagneDoor.Inside : GorgagneDoor.Outside;
+            _walkMillDoorStraight = atDoor;
+            arrivalRange = GorgagneDoor.EntryMetres;
+            targetId = 0;
+            _log.Info($"[Tuer] Gehhilfe: {name} hinter der Muehlentuer. Fuehre nach " +
+                      $"({destination.X:F1}|{destination.Y:F1}|{destination.Z:F1}), gerade={atDoor}.");
+        }
+        else if (guidePlayer != null
+                 && GorgagneDoor.WalkLowerPoint((ushort)_clientState.TerritoryType, guidePlayer.Position, destination))
+        {
+            _walkRecordedLower = true;
+            _walkStairIndex = GorgagneDoor.StairStart(guidePlayer.Position);
+            destination = GorgagneDoor.Stair[_walkStairIndex];
+            arrivalRange = _walkStairIndex == GorgagneDoor.Stair.Length - 1
+                ? GorgagneDoor.FightRadius
+                : GorgagneDoor.EntryMetres;
+            targetId = 0;
+            _log.Info($"[Treppe] Gehhilfe: {name}, Punkt {_walkStairIndex + 1} von {GorgagneDoor.Stair.Length} " +
+                      $"({destination.X:F1}|{destination.Y:F1}|{destination.Z:F1}).");
+        }
+        else if (AutoWalk is { } walk && guidePlayer != null
+            && walk.TryApproachOnThisFloor(guidePlayer.Position, destination, out var floorWalk, out var descent))
+        {
+            _log.Info($"[Abgang] Gehhilfe: {name} liegt auf einer anderen Etage " +
+                      $"({destination.Y:F1}). Fuehre zu ({floorWalk.X:F1}|{floorWalk.Y:F1}|{floorWalk.Z:F1}), " +
+                      $"Oeffnung={descent}.");
+            _walkFloorGapReal = destination;
+            _walkFloorGapDescent = descent;
+            destination = floorWalk;
+            targetId = 0;
+        }
+        else if (AutoWalk is { } ceilingWalk && ceilingWalk.TryStepOutFromUnderCeiling(destination, out var ground, out var lift))
         {
             ceilingDetour = Vector3.Distance(destination, ground);
             _log.Info($"[Vorsprung] Gehhilfe: {name} ({destination.X:F1}|{destination.Y:F1}|{destination.Z:F1}) liegt " +
@@ -4768,13 +5053,13 @@ public sealed class NavigationService
         _beacon.Start();
         // Eine Zeile, nicht zwei: ein zweiter Interrupt direkt danach schnitte die
         // erste ab (V4.42).
-        _tolk.SpeakInterrupt(_walkCeilingDestination != null
-            ? AccessibilityStrings.WalkGuideOnBelowLedge(_walkTargetName, ceilingDetour)
-            : AccessibilityStrings.WalkGuideOn(_walkTargetName));
+        _tolk.SpeakInterrupt(GuideStartSpeech(ceilingDetour));
         _log.Info($"[Nav] Gehhilfe: gestartet zu {name} (id={targetId:X}, ankunft={arrivalRange:F1})");
 
         var player = _objectTable.LocalPlayer;
-        if (_config.WalkGuideRouteMode && player != null)
+        if (_walkMillDoorStraight)
+            _log.Info("[Tuer] Gehhilfe: geradeaus, ohne Wegenetz.");
+        else if (_config.WalkGuideRouteMode && player != null)
             RequestRoute(player.Position, isReroute: false);
         else if (!_config.WalkGuideRouteMode)
             _log.Info("[Nav] Gehhilfe: Routen-Modus per Config aus, Luftlinie.");
@@ -4990,8 +5275,60 @@ public sealed class NavigationService
         }
 
         var distance = Vector3.Distance(player.Position, _walkDestPosition);
-        if (distance <= _walkArrivalRange)
+        // The last stair point can sit inside the arrival radius while the
+        // character is still a storey above it. That is not the fight.
+        var stairAbove = _walkRecordedLower
+            && _walkStairIndex >= GorgagneDoor.Stair.Length - 1
+            && FloorGap.IsOtherStorey(player.Position.Y, GorgagneDoor.Stair[^1].Y);
+        if (distance <= _walkArrivalRange && !stairAbove)
         {
+            // The mill door is not the quest. Keep the guide and aim it at the
+            // next piece. An arrival tone here would say the quest was reached.
+            if (_walkMillDoorReal is { } doorReal)
+            {
+                if (_walkMillDoorStraight || GorgagneDoor.IsPastDoor(player.Position))
+                {
+                    var name = _walkTargetName;
+                    var range = _walkMillDoorArrival;
+                    _walkMillDoorReal = null;
+                    _walkMillDoorStraight = false;
+                    StartWalkGuide(0, name, doorReal, range);
+                    return;
+                }
+
+                _walkDestPosition = GorgagneDoor.Inside;
+                _walkArrivalRange = GorgagneDoor.EntryMetres;
+                _walkMillDoorStraight = true;
+                _walkTargetId = 0;
+                ClearRoute();
+                ResetApproachTracking(player.Position, GorgagneDoor.Inside);
+                _guideMeshEndAnnounced = false;
+                _lastGuideTick = DateTime.UtcNow;
+                FacingService.FaceTowards(player, GorgagneDoor.Inside);
+                _tolk.SpeakInterrupt(AccessibilityStrings.MillDoorStraight(_walkTargetName));
+                _log.Info("[Tuer] Gehhilfe: geradeaus durch die Tuer.");
+                return;
+            }
+
+            if (_walkRecordedLower && _walkStairIndex < GorgagneDoor.Stair.Length - 1)
+            {
+                _walkStairIndex++;
+                var next = GorgagneDoor.Stair[_walkStairIndex];
+                _walkDestPosition = next;
+                _walkArrivalRange = _walkStairIndex == GorgagneDoor.Stair.Length - 1
+                    ? GorgagneDoor.FightRadius
+                    : GorgagneDoor.EntryMetres;
+                _walkTargetId = 0;
+                ClearRoute();
+                ResetApproachTracking(player.Position, next);
+                _guideMeshEndAnnounced = false;
+                _lastGuideTick = DateTime.UtcNow;
+                FacingService.FaceTowards(player, next);
+                _log.Info($"[Treppe] Gehhilfe: Punkt {_walkStairIndex + 1} von {GorgagneDoor.Stair.Length}.");
+                return;
+            }
+
+            _walkRecordedLower = false;
             StopWalkGuide();
             _cue.PlayArrivalTone();
 
@@ -5006,6 +5343,21 @@ public sealed class NavigationService
                 FacingService.FaceTowards(player, real);
                 _log.Info($"[Nav] Gehhilfe: unter dem Vorsprung angekommen, dist={distance:F1}, " +
                           $"Ziel noch {gap:F1} m nach {bearing}.");
+                return;
+            }
+
+            if (_walkFloorGapReal is { } gapTarget)
+            {
+                var rise = gapTarget.Y - player.Position.Y;
+                var flat = Vector2.Distance(
+                    new Vector2(player.Position.X, player.Position.Z),
+                    new Vector2(gapTarget.X, gapTarget.Z));
+                var bearing = RouteService.CompassWord(player.Position, gapTarget);
+                _tolk.SpeakInterrupt(_walkFloorGapDescent
+                    ? AccessibilityStrings.DescentHere(_walkTargetName, flat, bearing, rise)
+                    : AccessibilityStrings.NoStoreyLinkMeasured(_walkTargetName, flat, bearing, rise));
+                FacingService.FaceTowards(player, gapTarget);
+                _log.Info($"[Nav] Gehhilfe: andere Etage, dist={distance:F1}, Oeffnung={_walkFloorGapDescent}.");
                 return;
             }
 

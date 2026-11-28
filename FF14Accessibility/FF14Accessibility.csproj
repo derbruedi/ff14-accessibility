@@ -6,9 +6,9 @@
          um Updates im Custom-Repo zu erkennen - bei JEDEM Release erhÃ¶hen, sonst
          zieht der Plugin-Installer keine neue Version. MUSS mit der PluginVersion-
          Konstante in Plugin.cs synchron bleiben (dort speist sie die Sprachansage). -->
-    <Version>6.08.129</Version>
-    <AssemblyVersion>6.08.129.0</AssemblyVersion>
-    <FileVersion>6.08.129.0</FileVersion>
+    <Version>6.08.145</Version>
+    <AssemblyVersion>6.08.145.0</AssemblyVersion>
+    <FileVersion>6.08.145.0</FileVersion>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -40,6 +40,7 @@
     <EmbeddedResource Include="Resources\RussianAuthorText.json.gz" />
     <EmbeddedResource Include="Resources\RussianLotteryLabels.json" />
     <EmbeddedResource Include="Resources\RussianDescriptionTerms.json.gz" />
+    <EmbeddedResource Include="Resources\HuntSpawnsTeamcraft.csv" />
     <PackageReference Include="DalamudPackager" Version="15.0.0" />
     <!-- Audio-Beacon (Gehhilfe): erzeugter Sinuston mit Panning/Pitch -->
     <PackageReference Include="NAudio" Version="2.2.1" />
@@ -65,6 +66,14 @@
        Plugin sucht sie neben seiner DLL unter assets\partymonitor. -->
   <ItemGroup>
     <Content Include="assets\partymonitor\*.mp3">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <!-- Klangsatz "Neu": mit genny erzeugte Toene (tools/genny-sounds/build_sounds.py),
+       siehe THIRD-PARTY-NOTICES.md. Das Plugin sucht sie unter assets\sounds. -->
+  <ItemGroup>
+    <Content Include="assets\sounds\*.wav">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
@@ -162,12 +171,18 @@
          bleibt der Monitor stumm und loggt einen Fehler. -->
     <ItemGroup Condition="Exists('$(XIVLauncherRoot)')">
       <DevPluginAssets Include="$(ResolvedOutDir)assets\partymonitor\*.mp3" />
+      <DevPluginSounds Include="$(ResolvedOutDir)assets\sounds\*.wav" />
     </ItemGroup>
 
     <Copy SourceFiles="@(DevPluginAssets)"
           DestinationFolder="$(DevPluginTargetDir)\assets\partymonitor"
           SkipUnchangedFiles="true"
           Condition="Exists('$(XIVLauncherRoot)') and '@(DevPluginAssets)' != ''" />
+
+    <Copy SourceFiles="@(DevPluginSounds)"
+          DestinationFolder="$(DevPluginTargetDir)\assets\sounds"
+          SkipUnchangedFiles="false"
+          Condition="Exists('$(XIVLauncherRoot)') and '@(DevPluginSounds)' != ''" />
 
     <Copy SourceFiles="$(ResolvedOutDir)Tolk.dll"
           DestinationFiles="$(DevPluginTargetDir)\Tolk.dll"

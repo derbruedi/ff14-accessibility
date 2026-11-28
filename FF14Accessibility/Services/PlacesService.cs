@@ -24,7 +24,26 @@ public sealed record PlaceDestination(
     Vector3 Position,
     bool IsZoneTransition,
     uint TargetMapId,
-    bool IsWaterSpot = false);
+    bool IsWaterSpot = false)
+{
+    /// <summary>
+    /// Search point for a walk to a map place.
+    /// A loaded aetheryte crystal wins over its map icon. The icon is not the
+    /// crystal: Moglingen in the Churning Mists (territory 400, measured
+    /// 2026-10-31) stands at (259.2, -37.7, 596.9), map 27.7 / 34.5, while the
+    /// icon is 14.2 m away at (267.4, 585.3). The crystal height is kept so the
+    /// mesh search stays on that floor. A zone border wins over both. A plain
+    /// marker has no height, so the search starts at the player's height.
+    /// Starting it at Y=0 picks the floor closest to sea level. The same log
+    /// turned map 27.7 / 34.4 into a ledge at Y 11.5 and a 681 m detour.
+    /// </summary>
+    public static Vector3 WalkSeed(Vector3 marker, Vector3? crystal, Vector3? border, float playerY)
+    {
+        if (border is { } edge) return edge;
+        if (crystal is { } at) return at;
+        return new Vector3(marker.X, playerY, marker.Z);
+    }
+}
 
 /// <summary>
 /// Reads the static map symbols (zone exits, aetherytes, named places) of the

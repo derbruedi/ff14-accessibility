@@ -31,6 +31,20 @@ public class DestinationReadoutTests
         Assert.False(navigation.IsWalkGuideActive);
     }
 
+    [Fact]
+    public void QuestTriggerKeepsItsRealHeightForTheReadout()
+    {
+        var (plugin, navigation) = Create();
+        var destination = new QuestDestination("Die Suche beginnt", "", new(455.9f, 158.3f, -546.2f),
+            3.8f, 141, 211, true, default, 51, QuestMarkerRole.QuestTrigger);
+        Set(navigation, nameof(NavigationService.SelectedQuestDestination), destination);
+
+        var readout = Read(plugin);
+        Assert.Equal("Resolved", readout.Result);
+        Assert.Equal(destination.Position, readout.Position);
+        Assert.False(readout.HeightIsGuess);
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]

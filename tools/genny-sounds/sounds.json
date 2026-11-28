@@ -1,0 +1,1075 @@
+{
+  "out_dir": "FF14Accessibility/assets/sounds",
+  "sr": 44100,
+  "normalize": -3.0,
+  "sounds": [
+    {
+      "out": "beacon_escape.wav",
+      "duration": 0.55,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "timpani",
+          "notes": "247hz",
+          "dur": 0.12,
+          "vel": 0.8
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "beacon_enemy.wav",
+      "duration": 0.55,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "muted_guitar",
+          "notes": "330hz",
+          "dur": 0.12,
+          "vel": 0.8
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "beacon_duty.wav",
+      "duration": 0.55,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "harpsichord",
+          "notes": "392hz",
+          "dur": 0.12,
+          "vel": 0.8
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "beacon_transition.wav",
+      "duration": 0.55,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "steel_drum",
+          "notes": "440hz",
+          "dur": 0.12,
+          "vel": 0.8
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "beacon_npc.wav",
+      "duration": 0.55,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "guitar",
+          "notes": "494hz",
+          "dur": 0.12,
+          "vel": 0.8
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "beacon_quest.wav",
+      "duration": 0.55,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "vibraphone",
+          "notes": "523hz",
+          "dur": 0.12,
+          "vel": 0.8
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "beacon_object.wav",
+      "duration": 0.55,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "kalimba",
+          "notes": "587hz",
+          "dur": 0.12,
+          "vel": 0.8
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "beacon_gathering.wav",
+      "duration": 0.55,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "marimba",
+          "notes": "659hz",
+          "dur": 0.12,
+          "vel": 0.8
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "beacon_aetheryte.wav",
+      "duration": 0.55,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "glass",
+          "notes": "784hz",
+          "dur": 0.12,
+          "vel": 0.8
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "cue_waypoint.wav",
+      "duration": 0.5,
+      "layers": [
+        {
+          "type": "seq",
+          "inst": "glockenspiel",
+          "steps": "D6:0.2@0.6"
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "cue_arrival.wav",
+      "duration": 0.8,
+      "layers": [
+        {
+          "type": "seq",
+          "inst": "celesta",
+          "steps": "B5:0.16 E5:0.4"
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "cue_skill_ready.wav",
+      "duration": 0.7,
+      "layers": [
+        {
+          "type": "seq",
+          "inst": "bell",
+          "steps": "G5:0.12 C6:0.3",
+          "params": {
+            "bright": 0.6
+          }
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "cue_aligned.wav",
+      "layers": [
+        {
+          "type": "sfx",
+          "kind": "solenoid",
+          "params": {
+            "size": 0.15,
+            "metal": 0.4,
+            "thump": 0.3,
+            "bounce": 0.5
+          }
+        }
+      ],
+      "fx": [
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "cue_bump.wav",
+      "layers": [
+        {
+          "type": "drum",
+          "kind": "cajon",
+          "params": {
+            "stroke": "bass"
+          }
+        }
+      ],
+      "fx": [
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "cue_jump_ahead.wav",
+      "layers": [
+        {
+          "type": "sfx",
+          "kind": "jump",
+          "params": {
+            "start": 350,
+            "end": 800,
+            "dur": 0.16
+          }
+        }
+      ],
+      "fx": [
+        {
+          "type": "lowpass",
+          "cutoff": 3000
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "cue_drop_ahead.wav",
+      "layers": [
+        {
+          "type": "sfx",
+          "kind": "whoosh",
+          "params": {
+            "dur": 0.35,
+            "low": 250,
+            "high": 2500,
+            "direction": "down"
+          }
+        }
+      ],
+      "fx": [
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "pos_front.wav",
+      "duration": 0.6,
+      "layers": [
+        {
+          "type": "seq",
+          "inst": "steel_tongue",
+          "steps": "G4:0.3"
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "pos_flank.wav",
+      "duration": 0.7,
+      "layers": [
+        {
+          "type": "seq",
+          "inst": "steel_tongue",
+          "steps": "E4:0.13 A4:0.3"
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "pos_rear.wav",
+      "duration": 0.7,
+      "layers": [
+        {
+          "type": "seq",
+          "inst": "steel_tongue",
+          "steps": "C4:0.13 G3:0.3"
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "pos_none.wav",
+      "duration": 0.6,
+      "layers": [
+        {
+          "type": "seq",
+          "inst": "steel_tongue",
+          "steps": "C4:0.3@0.6"
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "gauge_tank_523.wav",
+      "duration": 0.45,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "pizzicato",
+          "notes": "523.25hz",
+          "dur": 0.12,
+          "vel": 0.75
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "gauge_tank_740.wav",
+      "duration": 0.45,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "pizzicato",
+          "notes": "739.99hz",
+          "dur": 0.12,
+          "vel": 0.75
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "gauge_tank_1046.wav",
+      "duration": 0.45,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "pizzicato",
+          "notes": "1046.5hz",
+          "dur": 0.12,
+          "vel": 0.75
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "gauge_tank_1397.wav",
+      "duration": 0.45,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "pizzicato",
+          "notes": "1396.91hz",
+          "dur": 0.12,
+          "vel": 0.75
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "gauge_melee_523.wav",
+      "duration": 0.45,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "koto",
+          "notes": "523.25hz",
+          "dur": 0.12,
+          "vel": 0.75
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "gauge_melee_740.wav",
+      "duration": 0.45,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "koto",
+          "notes": "739.99hz",
+          "dur": 0.12,
+          "vel": 0.75
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "gauge_melee_1046.wav",
+      "duration": 0.45,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "koto",
+          "notes": "1046.5hz",
+          "dur": 0.12,
+          "vel": 0.75
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "gauge_melee_1397.wav",
+      "duration": 0.45,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "koto",
+          "notes": "1396.91hz",
+          "dur": 0.12,
+          "vel": 0.75
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "gauge_caster_523.wav",
+      "duration": 0.45,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "music_box",
+          "notes": "523.25hz",
+          "dur": 0.12,
+          "vel": 0.75
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "gauge_caster_740.wav",
+      "duration": 0.45,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "music_box",
+          "notes": "739.99hz",
+          "dur": 0.12,
+          "vel": 0.75
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "gauge_caster_1046.wav",
+      "duration": 0.45,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "music_box",
+          "notes": "1046.5hz",
+          "dur": 0.12,
+          "vel": 0.75
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "gauge_caster_1397.wav",
+      "duration": 0.45,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "music_box",
+          "notes": "1396.91hz",
+          "dur": 0.12,
+          "vel": 0.75
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "gauge_healer_523.wav",
+      "duration": 0.45,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "harp",
+          "notes": "523.25hz",
+          "dur": 0.12,
+          "vel": 0.75
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "gauge_healer_740.wav",
+      "duration": 0.45,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "harp",
+          "notes": "739.99hz",
+          "dur": 0.12,
+          "vel": 0.75
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "gauge_healer_1046.wav",
+      "duration": 0.45,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "harp",
+          "notes": "1046.5hz",
+          "dur": 0.12,
+          "vel": 0.75
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "gauge_healer_1397.wav",
+      "duration": 0.45,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "harp",
+          "notes": "1396.91hz",
+          "dur": 0.12,
+          "vel": 0.75
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "vital_hp.wav",
+      "duration": 0.3,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "ocarina",
+          "notes": "1046hz",
+          "dur": 0.14,
+          "vel": 0.7
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "vital_mp.wav",
+      "duration": 0.3,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "fm_epiano",
+          "notes": "494hz",
+          "dur": 0.14,
+          "vel": 0.7
+        }
+      ],
+      "fx": [
+        {
+          "type": "reverb",
+          "mix": 0.12,
+          "size": 0.3
+        },
+        {
+          "type": "fade",
+          "out": 0.06
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "aoe_bright.wav",
+      "duration": 3.0,
+      "loop": 0.25,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "organ",
+          "notes": "660hz",
+          "dur": 3.6,
+          "vel": 0.7
+        }
+      ],
+      "fx": [
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "aoe_soft.wav",
+      "duration": 3.0,
+      "loop": 0.25,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "warm_pad",
+          "notes": "300hz",
+          "dur": 3.6,
+          "vel": 0.7
+        }
+      ],
+      "fx": [
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "aoe_deep.wav",
+      "duration": 3.0,
+      "loop": 0.25,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "cello",
+          "notes": "120hz",
+          "dur": 3.6,
+          "vel": 0.7
+        }
+      ],
+      "fx": [
+        {
+          "type": "mono"
+        }
+      ]
+    },
+    {
+      "out": "aoe_wave.wav",
+      "duration": 3.0,
+      "loop": 0.25,
+      "layers": [
+        {
+          "type": "synth",
+          "inst": "choir",
+          "notes": "300hz",
+          "dur": 3.6,
+          "vel": 0.7
+        }
+      ],
+      "fx": [
+        {
+          "type": "tremolo",
+          "rate": 2.0,
+          "depth": 0.5
+        },
+        {
+          "type": "mono"
+        }
+      ]
+    }
+  ]
+}

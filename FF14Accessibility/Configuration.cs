@@ -409,6 +409,14 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Kategorien, die im Tiefen Gewoelbe nicht angeboten werden.</summary>
     public List<string> DeepCategoryHidden = new();
 
+    /// <summary>Reihenfolge der Kategorien INNERHALB einer geschlossenen Instanz.
+    /// Eigene Liste, weil der Satz kuerzer ist und Quest-Ziele vorn stehen.
+    /// Siehe InstanceCategorySet.</summary>
+    public List<string> InstanceCategoryOrder = new();
+
+    /// <summary>Kategorien, die in einer geschlossenen Instanz nicht angeboten werden.</summary>
+    public List<string> InstanceCategoryHidden = new();
+
     /// <summary>Reihenfolge der Nachlese-Kategorien im GEWOHNTEN Chatsystem, als
     /// LegacyChatHistoryService.Category-Namen.</summary>
     public List<string> LegacyChatCategoryOrder = new();
@@ -428,7 +436,7 @@ public sealed class Configuration : IPluginConfiguration
     public List<string> ChatBufferHidden = new();
 
     /// <summary>
-    /// Zaehlt hoch, sobald eine der acht Listen darueber sich aendert.
+    /// Zaehlt hoch, sobald eine der zehn Listen darueber sich aendert.
     ///
     /// Es gibt sie, weil NavigationService.Categories in jedem Frame mehrfach
     /// gelesen wird - eine Property, die pro Aufruf sortiert und filtert, waere
@@ -533,6 +541,12 @@ public sealed class Configuration : IPluginConfiguration
     /// </para>
     /// </summary>
     public bool TargetBeaconEnabled = true;
+
+    // Klangsatz aller Mod-Toene ausser Sprache (User-Wunsch 2026-11-28: "damit
+    // sie nicht alle gleich klingen"). Genny = je Ton ein eigenes Instrument aus
+    // assets/sounds, Classic = die bisherige Glocke in allen Toenen. Classic
+    // bleibt waehlbar, damit die Umstellung umkehrbar ist.
+    public SoundSet SoundSet = SoundSet.Genny;
 
     // Auto-Lauf: "Noch X Meter" erst nach so vielen zurückgelegten Metern
     // wieder ansagen (0 = gar nicht). Früher alle 3 Sekunden - das war auf

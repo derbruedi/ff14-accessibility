@@ -7,6 +7,16 @@ players**: menus, dialogues, quests, navigation, inventory, combat and
 hotbars are read aloud via screen reader (NVDA) and supported with audio
 cues — including braille display output and automatic walking.
 
+## New in 6.08.145
+
+In-game update: options menu, update, search for an update.
+Spoken version 6.08.145. The installer stays 1.2.2.
+
+New sound set: every sound has its own instrument (settings, sound set, new or
+classic). Auto-walk says at once when there is no path, and takes measured
+bridges as a chain too.
+[Details](docs/releases/6.08.145.md).
+
 ## New in 6.08.129
 
 In-game update: options menu, update, search for an update.

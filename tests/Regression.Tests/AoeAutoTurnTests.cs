@@ -419,7 +419,7 @@ public class AoeAutoTurnIntegrationTests
         escape.SetAutoTurnGuidance(true, new Vector3(7, 0, 0));
         Set(combat, "_objectTable", objects);
         Set(combat, "_escape", escape);
-        Set(combat, "_aoeWarn", new AoeWarningService(new Configuration(), log));
+        Set(combat, "_aoeWarn", new AoeWarningService(new Configuration(), new GennySounds(string.Empty), log));
         Set(combat, "_autoTurnZones", new List<DangerZone> { new(DangerShape.Circle, Vector3.Zero, 3, 0, 0, 0) });
         Set(combat, "_castsAtMe", new Dictionary<ulong, uint>());
         Set(combat, "_aoeInside", new Dictionary<ulong, uint>());

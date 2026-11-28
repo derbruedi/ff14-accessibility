@@ -32,6 +32,7 @@ public sealed class VitalsService : IDisposable
 {
     private readonly IObjectTable  _objectTable;
     private readonly Configuration _config;
+    private readonly GennySounds   _sounds;
     private readonly IPluginLog    _log;
 
     private WaveOutEvent? _output;
@@ -59,10 +60,11 @@ public sealed class VitalsService : IDisposable
     // Below this fill level HP is "critical" and its tone pulses (see PlayTone).
     private const int CriticalPercent = 25;
 
-    public VitalsService(IObjectTable objectTable, Configuration config, IPluginLog log)
+    public VitalsService(IObjectTable objectTable, Configuration config, GennySounds sounds, IPluginLog log)
     {
         _objectTable = objectTable;
         _config      = config;
+        _sounds      = sounds;
         _log         = log;
     }
 
@@ -204,7 +206,20 @@ public sealed class VitalsService : IDisposable
         if (_config.VitalCueVolume <= 0f) return;
         if (!EnsureOutput()) return;
         var glide = direction >= 0 ? GlideUp : GlideDown;
-        _provider!.Enqueue(voice.Frequency, pan, _config.VitalCueVolume, voice.Brightness, glide, urgent);
+
+        // "Neu" set: HP an ocarina, MP an FM e-piano, each rendered at its bar's
+        // base pitch - so glide, stereo position and the critical pulse below
+        // carry the same information as with the classic bell.
+        float[]? clip = null;
+        var reference = voice.Frequency;
+        if (_config.SoundSet == SoundSet.Genny)
+        {
+            var health = voice == HpVoice;
+            clip = _sounds.Clip(health ? "vital_hp" : "vital_mp");
+            reference = health ? GennySounds.VitalHpReferenceHz : GennySounds.VitalMpReferenceHz;
+        }
+
+        _provider!.Enqueue(voice.Frequency, pan, _config.VitalCueVolume, voice.Brightness, glide, urgent, clip, reference);
     }
 
     /// <summary>
@@ -264,7 +279,8 @@ public sealed class VitalsService : IDisposable
 internal readonly record struct VitalVoice(float Frequency, float Brightness, bool CriticalAlarm);
 
 internal readonly record struct VitalTone(
-    float Frequency, float Pan, float Volume, float Brightness, float GlideFactor, bool Urgent);
+    float Frequency, float Pan, float Volume, float Brightness, float GlideFactor, bool Urgent,
+    float[]? Clip, float ClipReferenceHz);
 
 /// <summary>
 /// Generates the HP/MP tones on the NAudio playback thread: silence until a tone
@@ -296,8 +312,10 @@ internal sealed class VitalsSampleProvider : ISampleProvider
     private int _remaining;   // samples left of the current tone; 0 = idle
     private int _gap;         // samples of silence left before the next tone
     private double _phase;
+    private SampleVoice _clipVoice;
 
-    public void Enqueue(float frequency, float pan, float volume, float brightness, float glideFactor, bool urgent)
+    public void Enqueue(float frequency, float pan, float volume, float brightness, float glideFactor, bool urgent,
+                        float[]? clip = null, float clipReferenceHz = 0f)
     {
         // Dropping under a burst is intentional: a wall of tones carries no
         // more information than the last few, and must not lag behind reality.
@@ -308,7 +326,9 @@ internal sealed class VitalsSampleProvider : ISampleProvider
             Math.Clamp(volume, 0f, 1f),
             Math.Clamp(brightness, 0f, 1f),
             glideFactor,
-            urgent));
+            urgent,
+            clip,
+            clipReferenceHz));
     }
 
     public int Read(float[] buffer, int offset, int count)
@@ -326,6 +346,7 @@ internal sealed class VitalsSampleProvider : ISampleProvider
                     _current   = tone;
                     _remaining = ToneSamples;
                     _phase     = 0;
+                    if (tone.Clip != null) _clipVoice.Start(tone.Clip);
                 }
             }
 
@@ -343,13 +364,23 @@ internal sealed class VitalsSampleProvider : ISampleProvider
                 _phase += 2.0 * Math.PI * freq / Rate;
                 if (_phase > 2.0 * Math.PI) _phase -= 2.0 * Math.PI;
 
-                // Pluck envelope; brightness fades with it so overtones ring out
-                // first (a struck bell mellows as it decays). Extra short release
-                // ramp guarantees the tail is click-free.
-                var env = ToneSynth.PluckEnvelope(pos, AttackSamples, DecayTauSamples);
-                if (_remaining < ReleaseSamples) env *= _remaining / (float)ReleaseSamples;
+                if (_current.Clip != null)
+                {
+                    // The clip carries its own attack and decay. Only the release
+                    // ramp is added: the slot ends after 150 ms, the clip may not.
+                    var release = _remaining < ReleaseSamples ? _remaining / (float)ReleaseSamples : 1f;
+                    sample = _clipVoice.Next(freq / _current.ClipReferenceHz) * release * _current.Volume;
+                }
+                else
+                {
+                    // Pluck envelope; brightness fades with it so overtones ring out
+                    // first (a struck bell mellows as it decays). Extra short release
+                    // ramp guarantees the tail is click-free.
+                    var env = ToneSynth.PluckEnvelope(pos, AttackSamples, DecayTauSamples);
+                    if (_remaining < ReleaseSamples) env *= _remaining / (float)ReleaseSamples;
 
-                sample = ToneSynth.Timbre(_phase, _current.Brightness * env) * env * _current.Volume;
+                    sample = ToneSynth.Timbre(_phase, _current.Brightness * env) * env * _current.Volume;
+                }
 
                 // Critical-HP alarm: pulse the amplitude so it sounds urgent.
                 if (_current.Urgent)
