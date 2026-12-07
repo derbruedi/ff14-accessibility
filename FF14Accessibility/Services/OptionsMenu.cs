@@ -1901,6 +1901,8 @@ public sealed class OptionsMenu
             // UIReaderService both read the flag every frame, so it takes
             // effect with the window open.
             Toggle(AccessibilityStrings.OptArmouryClassList, () => _config.ArmouryClassList, v => _config.ArmouryClassList = v),
+            // Same for the inventory window: off = the game's own bag grid.
+            Toggle(AccessibilityStrings.OptInventoryCategoryList, () => _config.InventoryCategoryList, v => _config.InventoryCategoryList = v),
             // Writes the static the string formatters read as well
             // as the config field, in that order, so the very next announcement -
             // including this row's own confirmation - already obeys the new setting.

@@ -43,7 +43,7 @@ public sealed class LoginDialogTests
     [InlineData("_CharaSelectWorldServer", true, true)]
     [InlineData("CharaSelect", true, true)]
     [InlineData("_CharaSelectListMenu", false, false)]
-    [InlineData("SelectOk", true, false)] [InlineData("Inventory", true, false)]
+    [InlineData("SelectOk", true, false)] [InlineData("Character", true, false)]
     public unsafe void OnlyCharacterSelectBehindTheVisibleModalIsMuted(string name, bool visible, bool expected)
     {
         AtkUnitBase modal = default; modal.IsVisible = visible;

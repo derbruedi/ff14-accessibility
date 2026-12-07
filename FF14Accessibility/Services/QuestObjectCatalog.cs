@@ -20,6 +20,7 @@ public sealed class QuestObjectCatalog
     private readonly IPluginLog _log;
     private bool _ready;
     private List<QuestObjectLink> _links = new();
+    private List<QuestObjectLink> _enemyLinks = new();
     private List<QuestBattleTrigger> _triggers = new();
     private List<(uint BaseId, uint QuestId)> _battlePairs = new();
 
@@ -35,6 +36,17 @@ public sealed class QuestObjectCatalog
         {
             EnsureBuilt();
             return _links;
+        }
+    }
+
+    /// <summary>Enemy kinds a quest battle's script names itself, see
+    /// <see cref="QuestObjectLinks.FromBattleEnemy"/>. Ids are <c>BNpcBase</c> rows.</summary>
+    public IReadOnlyList<QuestObjectLink> EnemyLinks
+    {
+        get
+        {
+            EnsureBuilt();
+            return _enemyLinks;
         }
     }
 
@@ -61,6 +73,8 @@ public sealed class QuestObjectCatalog
         var ids = new HashSet<uint>();
         foreach (var link in _links)
             if (link.QuestId != 0) ids.Add(link.QuestId);
+        foreach (var link in _enemyLinks)
+            if (link.QuestId != 0) ids.Add(link.QuestId);
         foreach (var trigger in _triggers)
             if (trigger.QuestId != 0) ids.Add(trigger.QuestId);
         return ids;
@@ -76,6 +90,7 @@ public sealed class QuestObjectCatalog
     private void Build()
     {
         var links = new List<QuestObjectLink>();
+        var enemyLinks = new List<QuestObjectLink>();
         var triggers = new List<QuestBattleTrigger>();
         var battlePairs = new List<(uint BaseId, uint QuestId)>();
 
@@ -102,6 +117,9 @@ public sealed class QuestObjectCatalog
             var questId = battle.Quest.RowId;
             if (questId == 0) continue;
 
+            // Battle NPC kinds this battle spawns, per territory.
+            var spawns = new Dictionary<ushort, HashSet<uint>>();
+
             foreach (var param in battle.QuestBattleParams)
             {
                 var levelId = Argument(param.ScriptValue);
@@ -110,6 +128,13 @@ public sealed class QuestObjectCatalog
                 var territoryId = level.Territory.RowId;
                 if (territoryId == 0 || territoryId > ushort.MaxValue) continue;
                 var territory = (ushort)territoryId;
+
+                if (level.Type == QuestObjectLinks.BattleNpc && level.Object.RowId != 0)
+                {
+                    if (!spawns.TryGetValue(territory, out var kinds))
+                        spawns[territory] = kinds = new HashSet<uint>();
+                    kinds.Add(level.Object.RowId);
+                }
 
                 var link = QuestObjectLinks.FromBattleLevel(
                     questId, level.Type, level.Object.RowId, territory);
@@ -124,12 +149,24 @@ public sealed class QuestObjectCatalog
                     questId, level.RowId, territory, level.Map.RowId,
                     level.X, level.Y, level.Z, level.Radius));
             }
+
+            foreach (var param in battle.QuestBattleParams)
+            {
+                foreach (var (territory, kinds) in spawns)
+                {
+                    var enemy = QuestObjectLinks.FromBattleEnemy(
+                        questId, InstructionText(param.ScriptInstruction),
+                        Argument(param.ScriptValue), kinds, territory);
+                    if (enemy != null) enemyLinks.Add(enemy.Value);
+                }
+            }
         }
 
         _links = links;
+        _enemyLinks = enemyLinks;
         _triggers = triggers;
         _battlePairs = battlePairs;
-        _log.Info($"[Quest] Blatt-Verknüpfungen: {links.Count} Objekte, {triggers.Count} Auslöser.");
+        _log.Info($"[Quest] Blatt-Verknüpfungen: {links.Count} Objekte, {enemyLinks.Count} Gegnerarten, {triggers.Count} Auslöser.");
     }
 
     // ToString() on the sheet's ReadOnlySeString is the instruction itself

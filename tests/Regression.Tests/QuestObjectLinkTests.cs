@@ -79,6 +79,32 @@ public sealed class QuestObjectLinkTests
     }
 
     [Fact]
+    public void Battle_script_names_the_detonators_and_not_the_guards()
+    {
+        // QuestBattle 95, territory 409: 3470 detonator, 3464 guard beside it.
+        var spawned = new HashSet<uint> { 3464, 3470 };
+        var link = QuestObjectLinks.FromBattleEnemy(65691, "DEVICE_BNPC_BASE_TYPE", 3470, spawned, 409);
+
+        Assert.NotNull(link);
+        var accepted = new HashSet<uint> { 65691 };
+        Assert.Equal(new HashSet<uint> { 3470 },
+            QuestObjectLinks.BaseIds(new[] { link.Value }, accepted, 409));
+        Assert.Empty(QuestObjectLinks.BaseIds(new[] { link.Value }, accepted, 128));
+        Assert.Empty(QuestObjectLinks.BaseIds(new[] { link.Value }, new HashSet<uint>(), 409));
+    }
+
+    [Fact]
+    public void Battle_script_number_without_spawn_or_with_a_name_id_is_no_enemy()
+    {
+        var spawned = new HashSet<uint> { 3470, 4154 };
+
+        Assert.Null(QuestObjectLinks.FromBattleEnemy(65691, "DEVICE_BNPC_BASE_TYPE", 3471, spawned, 409));
+        Assert.Null(QuestObjectLinks.FromBattleEnemy(65691, "BNPCNAME_KARLBOSS", 4154, spawned, 409));
+        Assert.Null(QuestObjectLinks.FromBattleEnemy(65691, "CUT_SCENE_01", 3470, spawned, 409));
+        Assert.Null(QuestObjectLinks.FromBattleEnemy(65691, null, 3470, spawned, 409));
+    }
+
+    [Fact]
     public void Two_quests_for_one_prop_leave_the_name_unset()
     {
         var pairs = new (uint, uint)[] { (2005711, 67124), (2005711, 67125) };

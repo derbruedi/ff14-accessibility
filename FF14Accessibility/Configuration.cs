@@ -655,6 +655,11 @@ public sealed class Configuration : IPluginConfiguration
     // before 6.08.128 (user wish 2026-10-19).
     public bool ArmouryClassList = true;
 
+    // Inventory window (I): true = InventoryListService's category list owns
+    // the window's keys, like the Armoury class list; false = the game's own
+    // bag grid with the generic focus reader (user wish 2026-12-06).
+    public bool InventoryCategoryList = true;
+
     // Welche Penumbra-Mods vor /acc mods aus eingeschaltet waren.
     public bool ModsSwitchMemoryValid;
     public List<string> ModsSwitchMemory = new();

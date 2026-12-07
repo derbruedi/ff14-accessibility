@@ -22,6 +22,9 @@ public static class QuestObjectLinks
     /// <summary>Lumina <c>Level.Type</c> for an event object.</summary>
     public const byte EventObject = 45;
 
+    /// <summary>Lumina <c>Level.Type</c> for a battle NPC spawn.</summary>
+    public const byte BattleNpc = 9;
+
     /// <summary>Lumina <c>Level.Type</c> for a walk-in volume.</summary>
     public const byte EventRange = 49;
 
@@ -50,6 +53,29 @@ public static class QuestObjectLinks
     {
         if (questId == 0 || levelType != EventObject || objectId == 0 || territory == 0) return null;
         return new QuestObjectLink(questId, objectId, territory, true);
+    }
+
+    /// <summary>
+    /// A quest-battle script value that names a <c>BNpcBase</c> row directly is
+    /// an enemy kind the battle script itself keeps track of. Measured on
+    /// QuestBattle 95: <c>DEVICE_BNPC_BASE_TYPE</c> is 3470, the detonators,
+    /// which carry neither a nameplate icon nor a marker (log 2026-12-03).
+    /// The same battle's ordinary guards are only spawned, never named.
+    ///
+    /// The value alone is just a number, so two things must agree: the
+    /// instruction speaks of a BNPC, and one of the battle's own type-9 spawns
+    /// uses that id (<paramref name="spawnedBaseIds"/>). An instruction with
+    /// NAME holds a <c>BNpcName</c> row, a different sheet with overlapping ids.
+    /// </summary>
+    public static QuestObjectLink? FromBattleEnemy(
+        uint questId, string? instruction, uint argument,
+        IReadOnlySet<uint> spawnedBaseIds, ushort territory)
+    {
+        if (questId == 0 || argument == 0 || territory == 0 || string.IsNullOrEmpty(instruction)) return null;
+        if (!instruction.Contains("BNPC", System.StringComparison.Ordinal)) return null;
+        if (instruction.Contains("NAME", System.StringComparison.Ordinal)) return null;
+        if (!spawnedBaseIds.Contains(argument)) return null;
+        return new QuestObjectLink(questId, argument, territory, true);
     }
 
     /// <summary>

@@ -944,21 +944,32 @@ public sealed partial class InstallerService
         }
     }
 
-    /// <summary>Kopiert die entpackten Plugin-Dateien (DLL, JSON-Manifest, PDB,
-    /// Tolk.dll, nvdaControllerClient64.dll, NAudio*.dll) in den devPlugins-Zielordner.
-    /// Kopiert alle Dateien im ZIP-Root (Struktur live verifiziert), notfalls
-    /// rekursiv, falls die ZIP einen Unterordner enthält.</summary>
-    private static void DeployPluginFiles(string extractDir, string targetDir)
+    /// <summary>Kopiert die entpackten Plugin-Dateien in den devPlugins-Zielordner
+    /// und BEHÄLT DIE UNTERORDNER. Das Plugin sucht seine Klänge neben der DLL
+    /// unter assets\sounds und assets\partymonitor, und die Windows-Fassung von
+    /// System.Speech liegt unter runtimes\win\lib. Die frühere Fassung kopierte
+    /// nur die Dateien im ZIP-Root - alle Unterordner fehlten beim Spieler.
+    ///
+    /// Packt ein Archiv alles in genau einen Hüllordner (keine Datei im Root),
+    /// wird dieser Ordner als Wurzel genommen, so wie es die alte Rückfallregel
+    /// für solche Archive tat.</summary>
+    internal static void DeployPluginFiles(string extractDir, string targetDir)
     {
-        Directory.CreateDirectory(targetDir);
-
-        var files = Directory.GetFiles(extractDir);
-        if (files.Length == 0)
-            files = Directory.GetFiles(extractDir, "*", SearchOption.AllDirectories);
-
-        foreach (var file in files)
+        var sourceRoot = extractDir;
+        while (Directory.GetFiles(sourceRoot).Length == 0)
         {
-            var dest = Path.Combine(targetDir, Path.GetFileName(file));
+            var subDirs = Directory.GetDirectories(sourceRoot);
+            if (subDirs.Length != 1) break;
+            sourceRoot = subDirs[0];
+        }
+
+        Directory.CreateDirectory(targetDir);
+        foreach (var file in Directory.GetFiles(sourceRoot, "*", SearchOption.AllDirectories))
+        {
+            // ZipFile.ExtractToDirectory lehnt Einträge außerhalb des Zielordners
+            // bereits ab; der relative Pfad bleibt damit innerhalb von targetDir.
+            var dest = Path.Combine(targetDir, Path.GetRelativePath(sourceRoot, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
             File.Copy(file, dest, overwrite: true);
         }
     }

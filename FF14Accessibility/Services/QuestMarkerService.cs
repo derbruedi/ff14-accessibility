@@ -672,6 +672,15 @@ public sealed class QuestMarkerService
         return ids;
     }
 
+    /// <summary>
+    /// <c>BNpcBase</c> ids of the enemies the running quest battle's script names
+    /// itself. Empty outside that battle's territory and without the quest.
+    /// See <see cref="QuestObjectLinks.FromBattleEnemy"/>.
+    /// </summary>
+    public HashSet<uint> GetLinkedEnemyIds()
+        => QuestObjectLinks.BaseIds(
+            _questObjects.EnemyLinks, AcceptedQuestIds(), (ushort)_clientState.TerritoryType);
+
     /// <summary>Quest rows from the catalog that <c>QuestManager</c> currently holds.</summary>
     private unsafe HashSet<uint> AcceptedQuestIds()
     {

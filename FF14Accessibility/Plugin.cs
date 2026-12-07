@@ -70,6 +70,7 @@ public sealed partial class Plugin : IDalamudPlugin
     private readonly InventoryService   _inventoryReader;
     private readonly ArmouryTransferService _armouryTransfer;
     private readonly ArmouryListService _armouryList;
+    private readonly InventoryListService _inventoryList;
     // Sagt, welcher Gegenstand WIRKLICH im Platz unter dem Cursor liegt -
     // ueber Behaelter und Platznummer statt ueber das Symbol.
     private readonly ItemSlotService    _itemSlots;
@@ -120,6 +121,7 @@ public sealed partial class Plugin : IDalamudPlugin
     private readonly FlightProbe _flightProbe;
     private readonly AozNotebookProbe _aozProbe;
     private readonly BeastmasterGaugeProbe _bstGaugeProbe;
+    private readonly JumpProbe _jumpProbe;
 #endif
     private readonly ZoneBorderService _zoneBorders;
     private readonly LevequestEnemyService _leveEnemies;
@@ -187,6 +189,8 @@ public sealed partial class Plugin : IDalamudPlugin
     private readonly ToastService       _toasts;
     private readonly CombatService      _combat;
     private readonly GroundTargetService _ground;
+    // TEMPORARY: telescope auto-click for the event "Der Pfad der Flammen" (ends 2026-12-09).
+    private readonly SnipeAutoHandler   _snipe;
     private readonly AoeWarningService  _aoeWarn;
     private readonly AoeAutoTurnService _aoeAutoTurn;
     // [Warnstimme] Zweiter Sprachkanal fuer die vier Kampfwarnungen.
@@ -239,6 +243,7 @@ public sealed partial class Plugin : IDalamudPlugin
     // 6.08.18 lokal: Chat-Absender Kontextmenü (Strg+Umschalt+BildAuf) + Numpad3-Ziel.
     // 6.08.19: Charakterauswahl — eine Ansage (Name, Job, Ort) statt Scan-Sturm.
     // 6.08.20: Mitstreiter-Taste (PR 27 Port) — Strg+Umschalt+C öffnet/vorliest.
+    // 6.08.146: Installer kopiert Unterordner (Klänge), Inventar-Kategorienliste, Quest-Gegner aus dem Kampfskript, Fernrohr.
     // 6.08.145: Klangsatz Neu (genny), Brücken-Ketten, kein Weg wird sofort gesagt.
     // 6.08.144: PR 52 Lage zum Gegner und PR 53 Arsenal-Schalter.
     // 6.08.143: JournalResult-Auswahl nennt Stufe und Werte zum Tooltip-Namen.
@@ -257,7 +262,7 @@ public sealed partial class Plugin : IDalamudPlugin
     //           Numpad 3 läuft zum gemessenen Abgang und sagt dort nicht "Ziel erreicht".
     // 6.08.129: Beschwörer sagt eine Primae nur, wenn sie jetzt beschworen werden kann.
     // 6.08.128: Windäther-Kategorie erst, wenn das Menü Windätherquellen frei ist.
-    private const string PluginVersion    = "6.08.145";
+    private const string PluginVersion    = "6.08.146";
     // Der Tag nennt, was diese Fassung MITBRINGT, nicht woher sie stammt: die
     // russische Schicht auf dem Stand des Autors 6.08.35 (Auftragstext im
     // Quest-Tracker des Autors, siehe package-Schritt).
@@ -532,6 +537,9 @@ public sealed partial class Plugin : IDalamudPlugin
         // Beantwortet, ob die Absperrung am Tor zum Tiefen Wald gerade STEHT -
         // siehe CollisionProbe. Aus dem laufenden Layout, nicht aus der .lgb.
         _collisionProbe = new CollisionProbe(ObjectTable, ClientState, _tolk, Log);
+        // Misst Absprung und Landung von Hand - Grundlage fuer Bruecken mit Sprung,
+        // siehe JumpProbe. Laeuft ohne Befehl mit.
+        _jumpProbe = new JumpProbe(ObjectTable, ClientState, Condition, Log);
         // Misst, welches Spiel-Signal ehrlich sagt, ob eine Aktion einsetzbar ist -
         // Grundlage fuer die Job-Anzeigen UND die Kombo-Ansage, siehe ActionSignalProbe.
         _actionProbe = new ActionSignalProbe(DataManager, TargetManager, JobGauges, _tolk, Log);
@@ -671,6 +679,7 @@ public sealed partial class Plugin : IDalamudPlugin
         _navigation.AetherWalks = territory => _uiReader.MissingAetherWalks(territory);
         _armouryTransfer = new ArmouryTransferService(DataManager, ClientState, GameGui, _uiReader, _tolk, Log);
         _armouryList = new ArmouryListService(GameGui, ClientState, KeyState, _inventoryReader, _gearInfo, _tolk, _config, Log);
+        _inventoryList = new InventoryListService(GameGui, ClientState, KeyState, _inventoryReader, _tolk, _config, Log);
         _chatPlayer = new ChatPlayerService(ObjectTable, DataManager, GameGui, _navigation, _tolk, Log);
         _synthesis   = new SynthesisService(GameGui, _tolk, Log, ObjectTable);
         // [Handwerker-Notizbuch] Die Frage, die das Spiel nur fuer das ausgewaehlte
@@ -754,6 +763,7 @@ public sealed partial class Plugin : IDalamudPlugin
         _positionalVoice = new PositionalVoiceService(_config, Log);
         _positional = new PositionalService(ObjectTable, TargetManager, DataManager, _positionalVoice, _cue, _tolk, _config, Log);
         _ground     = new GroundTargetService(TargetManager, descriptions, _tolk, Log);
+        _snipe      = new SnipeAutoHandler(GameGui, DataManager, ClientState, ObjectTable, _tolk, Log);
         _aoeAutoTurn = new AoeAutoTurnService(_config, ObjectTable, ClientState, Condition, _combat, Log, _warnVoice, _tolk);
         _cooldown   = new CooldownService(ClientState, DataManager, _cue, _config, Log, ObjectTable);
         _jobGauge   = new JobGaugeService(JobGauges, ObjectTable, DataManager, _tolk, _cue, _config, Log);
@@ -2729,6 +2739,7 @@ public sealed partial class Plugin : IDalamudPlugin
         // Laeuft immer mit: der Puffer muss GEFUELLT sein, bevor der Wechsel kommt -
         // ein Schalter, den man vorher druecken muesste, waere hier nutzlos.
         _zoneExitProbe.Update();
+        _jumpProbe.Update();
 #endif
 
         // Charaktererstellung: kostet nichts ausserhalb des Aussehen-Schritts -
@@ -2756,6 +2767,10 @@ public sealed partial class Plugin : IDalamudPlugin
             _menu.IsOpen || _hotbar.IsSkillMenuOpen || _uiReader.IsTableReading
             || _uiReader.IsShopQuantityEditing || _uiReader.IsSystemVolumeEditing,
             _uiReader.BlockingFocusedAddonForPlayerMenu());
+        _inventoryList.Update(GameWindowFocus.IsActive, textInputActive,
+            _menu.IsOpen || _hotbar.IsSkillMenuOpen || _uiReader.IsTableReading
+            || _uiReader.IsShopQuantityEditing || _uiReader.IsSystemVolumeEditing,
+            _uiReader.BlockingFocusedAddonForPlayerMenu());
 
         if (!_keybindsChecked && ClientState.IsLoggedIn && _keybinds.IsReady())
         {
@@ -2774,13 +2789,14 @@ public sealed partial class Plugin : IDalamudPlugin
         // must keep receiving every frame, including while a menu owns keys.
         _autoWalk.Update();
         _transitions.Update();
+        _snipe.Update();
         FacingService.Tick(ObjectTable.LocalPlayer);
         _armouryTransfer.Update(GameWindowFocus.IsActive && !_uiReader.IsTableReading
             && !_uiReader.IsShopQuantityEditing && !_uiReader.IsSystemVolumeEditing
-            && !_armouryList.OwnsInput && !_menu.IsOpen && !_hotbar.IsSkillMenuOpen);
+            && !_armouryList.OwnsInput && !_inventoryList.OwnsInput && !_menu.IsOpen && !_hotbar.IsSkillMenuOpen);
 
         var readingInput = _uiReader.IsTableReading || _uiReader.IsShopQuantityEditing || _uiReader.IsSystemVolumeEditing
-            || _armouryList.OwnsInput;
+            || _armouryList.OwnsInput || _inventoryList.OwnsInput;
         if (HandleNavigationStopKeys(readingInput))
         {
             _aoeAutoTurn.Cancel();
@@ -2789,7 +2805,7 @@ public sealed partial class Plugin : IDalamudPlugin
         HandleAoeTurnCancelKeys(readingInput);
         _combat.UpdateAreaWarnings();
         _aoeAutoTurn.Update(_config.AutoTurnAoe && _combat.AutoTurnInDanger
-            && !textInputActive && !readingInput && !_armouryList.IsOpen && !_menu.IsOpen && !_hotbar.IsSkillMenuOpen
+            && !textInputActive && !readingInput && !_armouryList.IsOpen && !_inventoryList.OwnsInput && !_menu.IsOpen && !_hotbar.IsSkillMenuOpen
             && !_uiReader.HasActiveMenu && _uiReader.BlockingFocusedAddonForPlayerMenu() == null
             && !_autoWalk.IsActive && !_autoWalk.IsFollowing
             && !IsJustPressed(_config.KeyAutoWalk) && !IsJustPressed(_config.KeyFollowTarget)
@@ -2798,12 +2814,12 @@ public sealed partial class Plugin : IDalamudPlugin
             && !IsJustPressed(_config.KeyReadTable) && !IsJustPressed(_config.KeyShopQuantity),
             !_config.AutoTurnAoe || !_combat.AutoTurnInDanger ? null
             : textInputActive ? "text input" : readingInput ? "reader owns input"
-            : _armouryList.IsOpen ? "ArmouryBoard" : _menu.IsOpen ? "spoken menu"
+            : _armouryList.IsOpen ? "ArmouryBoard" : _inventoryList.OwnsInput ? "inventory list" : _menu.IsOpen ? "spoken menu"
             : _hotbar.IsSkillMenuOpen ? "skill menu" : _uiReader.HasActiveMenu ? "visible native menu"
             : _uiReader.BlockingFocusedAddonForPlayerMenu() is { } aoeWindow ? $"focused addon={aoeWindow}"
             : _autoWalk.IsActive || _autoWalk.IsFollowing ? "navigation running" : "control key pressed");
         if (readingInput && IsJustPressed(_config.KeySilence)) { _tolk.Silence(); _chatVoice.Silence(); }
-        if (readingInput && !_armouryList.OwnsInput && IsJustPressed(_config.KeyHelp)) _uiReader.AnnounceContextHelp();
+        if (readingInput && !_armouryList.OwnsInput && !_inventoryList.OwnsInput && IsJustPressed(_config.KeyHelp)) _uiReader.AnnounceContextHelp();
         if (_armouryList.OwnsInput)
         {
             if (IsJustPressed(_config.KeyReadUI, consume: true)) { _armouryList.ReadSelected(description: true); return; }
@@ -2812,6 +2828,15 @@ public sealed partial class Plugin : IDalamudPlugin
                 || KeyState[Dalamud.Game.ClientState.Keys.VirtualKey.SHIFT]
                 || KeyState[Dalamud.Game.ClientState.Keys.VirtualKey.MENU];
             if (_armouryList.HandleKeys(armouryModifiers)) return;
+        }
+        if (_inventoryList.OwnsInput)
+        {
+            if (IsJustPressed(_config.KeyReadUI, consume: true)) { _inventoryList.ReadSelected(description: true); return; }
+            if (IsJustPressed(_config.KeyHelp, consume: true)) { _tolk.SpeakInterrupt(AccessibilityStrings.InventoryListHelp); return; }
+            var inventoryModifiers = KeyState[Dalamud.Game.ClientState.Keys.VirtualKey.CONTROL]
+                || KeyState[Dalamud.Game.ClientState.Keys.VirtualKey.SHIFT]
+                || KeyState[Dalamud.Game.ClientState.Keys.VirtualKey.MENU];
+            if (_inventoryList.HandleKeys(inventoryModifiers)) return;
         }
         if (_uiReader.HandleTableKeys(_tableInput, GameWindowFocus.IsActive, textInputActive,
                 KeyState[Dalamud.Game.ClientState.Keys.VirtualKey.CONTROL],
@@ -2870,7 +2895,7 @@ public sealed partial class Plugin : IDalamudPlugin
 
         // Windätherquellen only. Numpad plus is the game's main menu everywhere
         // else, and the armoury list uses it while that list owns the keys.
-        if (!_menu.IsOpen && !_hotbar.IsSkillMenuOpen && !_armouryList.OwnsInput
+        if (!_menu.IsOpen && !_hotbar.IsSkillMenuOpen && !_armouryList.OwnsInput && !_inventoryList.OwnsInput
             && !_uiReader.IsTableReading && !_uiReader.IsShopQuantityEditing
             && !_uiReader.IsSystemVolumeEditing && GameWindowFocus.IsActive)
         {
@@ -2891,6 +2916,16 @@ public sealed partial class Plugin : IDalamudPlugin
             if (IsJustPressed("Numpad0") && _ground.TryThrowOnTarget())
             {
                 IsJustPressed("Numpad0", consume: true);
+                return;
+            }
+            // Only while the telescope view is open (TEMPORARY, event auto-click).
+            // NOT Numpad 0: the game's own confirm must stay free there - its
+            // "leave this mode?" Yes/No dialog sits on top of the open Snipe addon
+            // and the user got stuck in it (2026-11-27). The route preview key is
+            // meaningless inside the telescope, so it is borrowed while it is open.
+            if (IsJustPressed(_config.KeyRoutePreview) && _snipe.TryFire())
+            {
+                IsJustPressed(_config.KeyRoutePreview, consume: true);
                 return;
             }
         }
@@ -4760,6 +4795,8 @@ public sealed partial class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
+        // A held arrow key from the telescope auto-aim must not outlive the plugin.
+        _snipe.ReleaseKeys();
         GameDisplayText.Configure(null, null);
         _questObjectives.Dispose();
         Framework.Update -= OnFrameworkUpdate;

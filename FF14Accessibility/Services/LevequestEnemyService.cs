@@ -168,6 +168,28 @@ public sealed class LevequestEnemyService
     }
 
     /// <summary>
+    /// Log-only description of every accepted leve: id, sheet name, raw
+    /// <c>LeveWork.Sequence</c> and <c>Flags</c>. Audit probe for the objective
+    /// filter (2026-11-30: two accepted "Großfreibrief" markers were dropped from
+    /// the Freibriefe category; the Sequence meanings 255/3 come from HaselCommon
+    /// and were never measured here).
+    /// </summary>
+    public unsafe string DescribeAcceptedLeves()
+    {
+        var quests = QuestManager.Instance();
+        if (quests == null) return "QuestManager null";
+        var sheet = _data.GetExcelSheet<Leve>();
+        var parts = new List<string>();
+        foreach (ref var work in quests->LeveQuests)
+        {
+            if (work.LeveId == 0) continue;
+            var name = sheet.TryGetRow(work.LeveId, out var row) ? row.Name.ExtractText().Trim() : "?";
+            parts.Add($"{work.LeveId} '{name}' Sequence={work.Sequence} Flags={work.Flags}");
+        }
+        return parts.Count > 0 ? string.Join(" | ", parts) : "keine";
+    }
+
+    /// <summary>
     /// Whether this accepted leve still needs its objective area / enemies —
     /// not ready for turn-in and not failed. Measured via LeveWork.Sequence
     /// (HaselCommon LeveService): 255 = ready for turn-in, 3 = failed.

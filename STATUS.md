@@ -31,6 +31,69 @@ Dalamud-Plugin für FF14 das blinden Spielern via NVDA/TOLK ermöglicht das Spie
   Lokal ok (User), **erstmal nicht ins Release** — weiter testen, erst
   nach ausdrücklicher Freigabe committen/pushen.
 
+## RELEASE v6.08.146 + INSTALLER 1.2.3 (2026-12-07)
+
+>>> URSACHE „neue Sounds kommen nicht an“: Der Installer kopierte nur die
+    Dateien im ZIP-Root (`DeployPluginFiles`). assets\sounds, assets\partymonitor
+    und runtimes\win\lib fehlten bei JEDEM Installer-Nutzer. Die ZIP selbst war
+    vollständig (42 WAV in v6.08.145). Jetzt mit Unterordnern; gegen die echte
+    latest.zip geprüft: 180 statt 15 Dateien. Dalamud-Repo-Weg war nicht betroffen.
+
+>>> INHALT: Installer-Fix, Inventar-Kategorienliste (im Spiel noch offen, siehe
+    unten), Quest-Gegner aus dem Kampfskript, Moghome-Brücken (nicht gelaufen),
+    Fernrohr-Automatik (User: mit rein, nach dem Event 09.12. wieder raus).
+    OHNE BossMod-Tasten (lokal wiederhergestellt). AUTHOR_NAVIGATION.json:
+    MeshBridgeService neu gepinnt. Test-Local 1207/1207. Nicht in FFXIV geprüft.
+
+## BESTÄTIGT (2026-12-06): FERNROHR RICHTET SICH SELBST AUS
+
+>>> Strg+Num5 dreht das Ziel in die Bildmitte und klickt. Im Spiel erfüllt
+    („Auffälligkeiten finden“). Ursache vorher: Klick abseits der Mitte zählt nicht.
+
+>>> Quest „Auf lodernder Erde“, Fernrohr: Ziel lag ~65° unter dem Blick.
+    Strg+Numpad 5 dreht jetzt selbst mit den Pfeiltasten (SendInput) und
+    klickt, wenn das Ziel nicht am Rand ist. Nur lokal, mit dem Handler nach
+    dem Event (09.12.) entfernen. TEST: Fernrohr öffnen, Strg+Num5, nichts
+    drücken. Log: `[Snipe] Achse … gemessen`, `Ausgerichtet` oder `Kein Fortschritt`.
+
+>>> OFFEN AUS DEM INVENTAR-TEST: Spiel stürzte nach „Sortieren“ im Gegenstands-
+    menü ab (AgentItemDetail.Update, gleicher Absturz schon 30.11. ohne Liste).
+    User-Antworten zu den drei Fragen stehen aus.
+
+## OFFENER TEST (2026-12-06): INVENTAR (I) WIE DAS ARSENAL
+
+>>> WUNSCH: Mit I das Inventar öffnen und es soll nach Kategorien sortiert
+    sein wie das Arsenal, zum Suchen und zum Verkaufen.
+
+>>> GEBAUT (lokal, nur Debug): `InventoryListService` + `InventoryListModel`.
+    Sobald das Inventarfenster Fokus hat, kommen zuerst die Kategorien
+    (dieselben wie Strg+F3, aus `Item.ItemUICategory`). 0 öffnet, Plus
+    zurück, 4/6 oder 2/8 Gegenstand, 7/9 Kategorie, 5 Beschreibung, 0 auf
+    dem Gegenstand das Spielmenü (beim Händler mit Verkaufen), Ende letzter,
+    Entf schließt das Inventar (Hauptbefehl 10, wie die Taste I).
+    Schalter in den Optionen: „Inventar als Kategorienliste“ (Standard an).
+    Gegenstände werden nicht verschoben.
+
+>>> UNSICHER, LOG PRÜFEN: Welches Addon das Spiel als fokussiert meldet,
+    ist nicht aus der Quelle belegt. Erlaubt sind die drei Taschenfenster und
+    die InventoryGrid-Namen aus dem Fokus-Log. Probe: `[InventoryList]
+    Focused addon with bag open: '…'`. Kommt die Liste nicht, steht dort der
+    echte Name.
+
+>>> TEST: 1. I drücken → „Inventar, Kategorien: N …“? 2. 0, 4/6, 7/9, 5,
+    Plus. 3. 0 auf Gegenstand → Spielmenü, danach wieder dieselbe Stelle.
+    4. Beim Händler: Inventar fokussiert? 0 → „Verkaufen“ im Menü? 5. Entf
+    schließt. 6. Abgabefenster (Request) prüfen, ob noch alles geht.
+    915 Tests grün, Debug ohne Warnung in devPlugins. Kein Commit, kein ZIP.
+
+## BESTÄTIGT (2026-12-03): DETONATOREN UNTER QUEST-GEGNER
+
+User: Schurken-Quest Stufe 30 „Den Kodex im Herzen“, Detonatoren standen nur
+unter Gegner. Ursache: kein Symbol, kein Marker. Neu: `BNpcBase`-Ids, die das
+Skript des laufenden Questkampfs selbst nennt (`QuestObjectLinks.FromBattleEnemy`,
+Details in game-api.md). Nächster zuerst, zerstörte fallen raus. Vom User im Spiel
+bestätigt („sagt die Detonatoren jetzt an“), nicht committet. Prüfzeile: „[Nav] Quest-Gegner: … per Kampfskript“.
+
 ## RELEASE v6.08.145 (2026-11-28)
 
 Öffentlich auf derbruedi/ff14-accessibility: alles bis hierher, OHNE BossMod-
@@ -74,6 +137,29 @@ Schritt 2 - `navmeshgaps --targets` (README dort):
 
 Regeln: Questionable-Daten NIE kopieren (All Rights Reserved, CLAUDE.md) - nur
 als Hinweis, wo gesucht wird; Zahlen immer selbst messen.
+
+## OFFENER TEST (2026-11-28): MOGRY-DORF (GEBIET 400) – ZWEI STEGE
+
+Gebaut, Debug deployt, 900 Regression- + 103 Navigation-Tests grün,
+**in-game ungetestet, nicht committet**.
+- Anlass: Auto-Lauf zu Müßig-Mogry, Hampel-Mogry, Eckstein endete „kein Weg“
+  (Log 14:54-14:56). navmeshgaps d2f3 --targets --from Standort: 193 von 520
+  Zielen abgeschnitten (meist Flugziele).
+- Neu in `MeshBridgeService`: „Steg zu Müßig-Mogry“ (1,77 m, +0,5 m; deckt auch
+  Fleiß-Mogry) und „Steg zu Hampel-Mogry“ (0,75 m, eben), beide beidseitig.
+  zoneprobe: nur Fels, kein Hindernis – dass ein Steg dort ist, ist NICHT bewiesen.
+- Eckstein bewusst NICHT: Netzpunkt in einer 3-Polygon-Mulde 3,5-5 m tiefer,
+  Höhe war geraten. Erst klären, ob man von oben interagieren kann.
+- **Test:** Auto-Lauf zu Müßig-Mogry und Hampel-Mogry, Log `[Bruecke] Planer:`.
+- ERGEBNIS 15:08-15:12: Hampel-Steg im Spiel bestätigt (angekommen). Müßig-Steg
+  FALSCH: 1. Versuch an der Kante festgesteckt, 2. Versuch 3 m tiefer gefallen.
+  User kam per Sprung von Hand hoch (zwischen (-487,6|48|416,5) und (-501|416)).
+- Neu: `JumpProbe` (nur DEBUG, läuft ohne Befehl, Log `[Sprungsonde]`):
+  Absprung, Landung, Scheitel, beide Flags Jumping/Jumping61 einzeln.
+  Nächster Schritt: User springt dort noch einmal → Brücke mit Sprung bauen
+  (GeneralAction 2 „Springen“, wie vnavmesh ExecuteJump), Müßig-Steg ersetzen.
+- Später: Fläche 0 (32462) <-> Fläche 1 (12273, u. a. Handeloup) bei
+  (-564,5|59,3|194,3), 1,12 m – noch nicht geprüft.
 
 ## OFFENER TEST (2026-11-28): KLANGSATZ „NEU“ (GENNY)
 

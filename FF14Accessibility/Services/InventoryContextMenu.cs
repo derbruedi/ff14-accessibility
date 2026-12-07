@@ -44,7 +44,7 @@ internal sealed unsafe class InventoryContextMenu
     // MainCommand sheet row 10 of this install, dumped 2026-10-06 from sqpack:
     // English "Inventory", German "Inventar", category 1 (Character).
     // Same UIModule path as the companion command. The I key uses this row.
-    private const uint InventoryMainCommand = 10;
+    internal const uint InventoryMainCommand = 10;
     private static readonly string[] BagAddons = ["Inventory", "InventoryLarge", "InventoryExpansion"];
     private readonly IGameGui _gui;
     private readonly IPluginLog _log;

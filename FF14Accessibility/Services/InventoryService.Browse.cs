@@ -69,17 +69,33 @@ public sealed partial class InventoryService
     private (int Gil, string GilName, IReadOnlyList<InventoryBrowseItem> Items) SnapshotBrowse()
         => (GetGil(), ResolveItemName(1), CollectBrowseItems());
 
-    private List<InventoryBrowseItem> CollectBrowseItems()
+    /// <summary>
+    /// Every carried stack with its category. Without <paramref name="withDetail"/>
+    /// the long spoken text is left empty, for callers that refresh often and
+    /// ask <see cref="DescribeBrowseDetail"/> only for the row being read.
+    /// </summary>
+    internal List<InventoryBrowseItem> CollectBrowseItems(bool withDetail = true)
     {
         var result = new List<InventoryBrowseItem>();
         foreach (var page in BagPages)
-            AddSheetBrowseItems(result, page);
-        AddKeyBrowseItems(result);
-        AddSheetBrowseItems(result, GameInventoryType.Crystals);
+            AddSheetBrowseItems(result, page, withDetail);
+        AddKeyBrowseItems(result, withDetail);
+        AddSheetBrowseItems(result, GameInventoryType.Crystals, withDetail);
         return result;
     }
 
-    private void AddSheetBrowseItems(List<InventoryBrowseItem> result, GameInventoryType container)
+    /// <summary>Full spoken text of one row: name, basics, gear, own classes, description.</summary>
+    internal string DescribeBrowseDetail(InventoryBrowseItem item)
+        => DescribeBrowseItem(item.Name, item.Quantity, item.IsHq, item.InGearset,
+            item.IsKeyItem ? 0 : item.BaseItemId, item.IsKeyItem);
+
+    /// <summary>Asks the game for this slot's own item menu. Does not choose a row.</summary>
+    internal InventoryContextResult OpenItemMenu(InventoryBrowseItem item)
+        => _contextMenu == null
+            ? InventoryContextResult.Failed
+            : _contextMenu.TryOpen(item.Container, item.Slot, item.ItemId);
+
+    private void AddSheetBrowseItems(List<InventoryBrowseItem> result, GameInventoryType container, bool withDetail)
     {
         var slot = 0;
         foreach (var item in _inventory.GetInventoryItems(container))
@@ -108,14 +124,14 @@ public sealed partial class InventoryService
                 set,
                 item.BaseItemId,
                 false,
-                DescribeBrowseItem(name, item.Quantity, item.IsHq, set, item.BaseItemId, false),
+                withDetail ? DescribeBrowseItem(name, item.Quantity, item.IsHq, set, item.BaseItemId, false) : string.Empty,
                 (uint)container,
                 physical,
                 item.ItemId));
         }
     }
 
-    private void AddKeyBrowseItems(List<InventoryBrowseItem> result)
+    private void AddKeyBrowseItems(List<InventoryBrowseItem> result, bool withDetail)
     {
         var slot = 0;
         foreach (var item in _inventory.GetInventoryItems(GameInventoryType.KeyItems))
@@ -134,7 +150,7 @@ public sealed partial class InventoryService
                 false,
                 item.ItemId,
                 true,
-                DescribeBrowseItem(name, item.Quantity, false, false, 0, true),
+                withDetail ? DescribeBrowseItem(name, item.Quantity, false, false, 0, true) : string.Empty,
                 (uint)GameInventoryType.KeyItems,
                 physical,
                 item.ItemId));

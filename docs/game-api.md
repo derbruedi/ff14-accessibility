@@ -1072,6 +1072,21 @@ Quelle: `FFXIVClientStructs.FFXIV.Client.Game.UI.Map` (Singleton,
   51 solchen Auslösern liegt der Radius meist bei etwa 7 m, der größte
   gemessene Wert ist 60.
 
+### Questkampf nennt seine Zielgegner im Skript (Sheets und Log, 2026-12-03)
+
+Quest 65691 „Den Kodex im Herzen“, Questkampf 95, Territorium 409. Die drei
+Detonatoren sind Kampf-NPCs mit `BNpcBase` 3470, ohne Namensschild-Symbol und
+ohne Marker. `QuestBattleParams` führt `DEVICE_BNPC_BASE_TYPE` = 3470, also
+die `BNpcBase`-Zeile direkt. Die Spawns selbst stehen als Level-Zeilen vom
+Typ 9 daneben (`INIT_POP_EX_DEV_01` bis `03`). Die normalen Wachen haben nur
+Spawns und keinen solchen Eintrag.
+
+Regel für „Quest-Gegner“: Anweisung enthält `BNPC`, aber nicht `NAME` (das
+wäre `BNpcName`), und ein Typ-9-Spawn desselben Kampfes trägt die Id. Das
+trifft auf rund 20 von 196 Questkämpfen zu. Manche nennen so auch
+Verbündete, deshalb zusätzlich `CombatSide.IsEnemy`. Kämpfe ohne solchen
+Eintrag bleiben wie bisher auf Marker und Symbol angewiesen.
+
 ### Kurze Kategorienliste in geschlossenen Instanzen (Sheets, 2026-10-20)
 
 Auftrag 65975 „Mut und Wahnsinn“ liegt in Territorium 239 (Tiefer Wald,
@@ -3691,3 +3706,23 @@ Installierte `FFXIVClientStructs.dll` vom 13.10.2026, ilspycmd, Typ `ActionManag
 - OFFEN, erst durch den Test zu klären: Ist die ViewProjectionMatrix im Snipe-Modus
   die Fernrohr-Sicht, und prüft das Spiel den Treffer an der Mausposition?
   Umsetzung zum Testen: `SnipeAutoHandler` (vorübergehend, NUR LOKAL, nicht im Release, Log-Präfix `[Snipe]`).
+- Log 2026-12-06: Im Snipe-Modus ändert sich die Spielkamera (`CameraManager`, DirH/DirV) NICHT,
+  nur die Szenenkamera (Position + LookAt). `Control.ViewProjectionMatrix` und Szenen-View×Projektion
+  ergaben dieselbe Bildposition. Ziel 10155408 liegt ~65° unter der Waagerechten vom Fernrohr aus,
+  der Spieler kam per Pfeiltasten nur auf -2° bis +18°. Ob das Fernrohr eine Neigungsgrenze hat: offen.
+- Auto-Ausrichten (2026-12-06, ungetestet): hält die Pfeiltasten per SendInput, misst je Achse die Richtung,
+  bricht ab bei 1,5 s ohne Fortschritt (Log `[Snipe] Kein Fortschritt`).
+- BESTÄTIGT 2026-12-06 21:38: Der Treffer zählt nur, wenn das Ziel in der BILDMITTE liegt.
+  Mausklicks auf das Ziel abseits der Mitte (auch bei Vergrößerung 100) lösten nichts aus.
+  Mit Ziel bei (639,375) von 1280x720 schloss derselbe Plugin-Klick das Fernrohr nach 24 ms,
+  danach „Aufgabe ‚Auffälligkeiten finden‘ erfüllt“. Numpad 0 war nicht nötig.
+- `LGBTargetMarker` (Zeile 59: 10155403) liegt am Standort des Fernrohrs (= Kameraposition beim Öffnen),
+  ist also nicht das Klickziel. Zoom ändert renderFov nicht (0,78), sondern schiebt die Szenenkamera vor.
+
+## Inventory window (I) – addons and focus (2026-12-06)
+
+- Bag windows: `Inventory`, `InventoryLarge`, `InventoryExpansion` (one is visible, depending on the game's inventory layout setting).
+- Grid children seen in the plugin log: `InventoryGrid`, `InventoryGrid0`–`3`, `InventoryGrid0E`–`3E`, `InventoryGridCrystal`. The focus reader logged the bag cursor's node under `InventoryGrid`.
+- NOT yet verified: which name `AtkUnitManager.FocusedAddon` reports while the bag has keyboard focus. `InventoryListService` logs it (`[InventoryList] Focused addon with bag open`).
+- Open/close: `UIModule.ExecuteMainCommand(10)` (MainCommand row 10 "Inventar"), the same command the I key sends; it toggles.
+- Item menu: `AgentInventoryContext.OpenForItemSlot(type, slot, 0, ownerAddonId)`; a visible `Shop` as owner adds "Sell". See `InventoryContextMenu`.

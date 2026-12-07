@@ -169,6 +169,35 @@ public sealed class MeshBridgeService
             new Vector3(706.75f, -39.6f, -243.4f),
             true,
             "navmeshgaps 2026-11-28: surface 134 polys <-> surface 52957 polys, gap 1,25 m, drop 0,25 m"),
+
+        // Wallende Nebel, Moghome. The auto-walk to quest NPCs Müßig-Mogry
+        // (NPC 1013424) and Hampel-Mogry (NPC 1013421) ended "no connection"
+        // (log 2026-11-28 14:54-14:56). navmeshgaps d2f3 --targets --from the
+        // stuck spot (-479,5|48,5|424,2), cache v0 of that day: the player's
+        // ground is a 32462-polygon surface; both NPCs stand on detached ones.
+        //  1. Müßig-Mogry and Fleiß-Mogry (NPC 1013429): 579-polygon surface
+        //     (127 x 131 m, Y 48,5 to 61,5). Closest approach (-478,0|49,8|426,2)
+        //     -> (-479,8|50,2|426,0), 1,77 m across, +0,50 m - within vnavmesh's
+        //     AgentMaxClimb, so walkable both ways if the ground is there.
+        //  2. Hampel-Mogry: 354-polygon surface (86 x 83 m, Y 51,5 to 69,8).
+        //     Closest approach (-383,8|59,0|352,8) -> (-384,5|59,0|352,8),
+        //     0,75 m across, level - erosion of a narrow walkway, by its shape.
+        // zone-probe 400, 6 m around each: only rock (d2f3_t1_rock3.pcb), no
+        // fence, no CollisionBox. zone-probe cannot show model geometry, so that
+        // a walkway really spans the gap is NOT proven - only that nothing blocks.
+        // End points checked with navmeshgaps --at: each From ACCEPTED from the
+        // stuck spot, each To snaps to its detached surface (0,05 / 0,76 m off).
+        // NOT YET WALKED IN GAME.
+        new(400, "Steg zu Müßig-Mogry",
+            new Vector3(-476.5f, 49.8f, 426.4f),
+            new Vector3(-481.5f, 50.2f, 425.8f),
+            true,
+            "navmeshgaps 2026-11-28: surface 32462 polys <-> surface 579 polys, gap 1,77 m, drop 0,50 m"),
+        new(400, "Steg zu Hampel-Mogry",
+            new Vector3(-382.0f, 60.3f, 352.8f),
+            new Vector3(-386.5f, 59.8f, 352.8f),
+            true,
+            "navmeshgaps 2026-11-28: surface 32462 polys <-> surface 354 polys, gap 0,75 m, drop 0,00 m"),
     };
 
     /// <summary>

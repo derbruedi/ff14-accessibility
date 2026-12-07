@@ -2266,10 +2266,22 @@ public sealed class NavigationService
         // Live map markers first (GuildLeveAssignmentMarkers + LevequestMarkers).
         // Drop objective markers for leves that are ready for turn-in or failed
         // (LeveWork.Sequence 255 / 3) — same rule as the sheet fallback.
-        var fromMap = _questMarkers.GetLevequestDestinations()
+        var rawMap = _questMarkers.GetLevequestDestinations();
+        var fromMap = rawMap
             .Where(m => m.Role != QuestMarkerRole.LeveObjective
                         || _leveEnemies.IsLeveObjectiveActiveByName(m.QuestName))
             .ToList();
+        // Audit probe (2026-11-30): name every objective marker the filter drops,
+        // together with the raw LeveWork state of all accepted leves, so the
+        // Sequence values behind a drop are measured instead of assumed.
+        var dropped = rawMap
+            .Where(m => m.Role == QuestMarkerRole.LeveObjective && !fromMap.Contains(m))
+            .Select(m => m.QuestName)
+            .Distinct()
+            .ToList();
+        if (dropped.Count > 0)
+            _log.Info($"[Leve] Ziel-Marker verworfen: {string.Join(", ", dropped.Select(n => $"'{n}'"))}. " +
+                      $"Angenommen: {_leveEnemies.DescribeAcceptedLeves()}");
         var fromSheet = _leveEnemies.GetSheetDestinations(_clientState.TerritoryType);
         var combined = new List<QuestDestination>(fromMap);
         foreach (var sheetDest in fromSheet)
@@ -4642,7 +4654,7 @@ public sealed class NavigationService
 
         if (!IsQuestOnlyCategory) return objects;
 
-        // Quest-only category: three independent links, all owned by the game.
+        // Quest-only category: four independent links, all owned by the game.
         //  (1) MARKER: what the quest markers point at, resolved over the Level
         //      sheet to the object's data-sheet id (see GetQuestObjectIds).
         //      Covers active objectives, including enemies without a nameplate.
@@ -4655,12 +4667,22 @@ public sealed class NavigationService
         //      when the sheet already names the quest (log 2026-10-15).
         //      This adds to the quest list. It does not remove the prop from
         //      Objekte. Quest state is still not a reason to hide something.
-        // An object counts when at least one says yes. The sheet link is only
+        //  (4) BATTLE SCRIPT: an enemy kind the running quest battle's script
+        //      names itself. The detonators of "Den Kodex im Herzen" have no
+        //      icon and no marker, so (1) and (2) found 0 (log 2026-12-03).
+        //      Only for what the game counts as an enemy: such a script may also
+        //      name the allies it spawns. A destroyed one is no destination.
+        // An object counts when at least one says yes. Link (3) is only
         // applied to event objects: a battle enemy is not a quest object.
+        // The order stays the one of GetObjectsOfKinds: nearest first.
         var questIds = _questMarkers.GetQuestObjectIds();
         var sheetIds = kinds.Contains(ObjectKind.EventObj)
             ? _questMarkers.GetLinkedObjectIds()
             : new HashSet<uint>();
+        var enemyIds = cat == NavCategory.QuestEnemies
+            ? _questMarkers.GetLinkedEnemyIds()
+            : new HashSet<uint>();
+        var byScript = 0;
         var byMarker = 0;
         var byIcon   = 0;
         var bySheet  = 0;
@@ -4673,19 +4695,24 @@ public sealed class NavigationService
             var icon       = NamePlateIcon(o);
             var fromIcon   = !string.IsNullOrEmpty(AccessibilityStrings.QuestMarkerHint(icon));
             var fromSheet  = o.ObjectKind == ObjectKind.EventObj && sheetIds.Contains(o.BaseId);
+            var fromScript = enemyIds.Contains(o.BaseId)
+                             && CombatSide.IsEnemy(o)
+                             && o is not IBattleChara { CurrentHp: 0 };
 
             if (icon != 0) iconTrace.Add($"{o.Name.TextValue}={icon}");
             if (fromMarker) byMarker++;
             if (fromIcon) byIcon++;
             if (fromSheet) bySheet++;
-            if (fromMarker || fromIcon || fromSheet) filtered.Add(o);
+            if (fromScript) byScript++;
+            if (fromMarker || fromIcon || fromSheet || fromScript) filtered.Add(o);
         }
 
         // The icon list is what refines QuestMarkerHint's ranges from real data -
         // only non-zero icons, so this stays short.
         _log.Info($"[Nav] {CurrentCategoryLabel}: {filtered.Count} von {objects.Count} Objekten " +
-                  $"(per Marker {byMarker}, per Symbol {byIcon}, per Blatt {bySheet}; " +
-                  $"{questIds.Count} Ids aus Markern, {sheetIds.Count} aus dem Blatt). " +
+                  $"(per Marker {byMarker}, per Symbol {byIcon}, per Blatt {bySheet}, per Kampfskript {byScript}; " +
+                  $"{questIds.Count} Ids aus Markern, {sheetIds.Count} aus dem Blatt, " +
+                  $"{enemyIds.Count} aus dem Kampfskript). " +
                   $"Symbole: {(iconTrace.Count > 0 ? string.Join(", ", iconTrace) : "keine")}");
         return filtered;
     }

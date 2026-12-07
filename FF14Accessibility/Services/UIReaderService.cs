@@ -473,6 +473,7 @@ public sealed partial class UIReaderService : IDisposable
     /// </summary>
     private bool IsSuppressedAddon(string name) =>
         IsOwnedByArmouryClassList(name)
+        || IsOwnedByInventoryList(name)
         || HudNoiseAddons.Contains(name)
         || (_config.SuppressStatusBarSpam && StatusBarSpamAddons.Contains(name))
         || IsSuppressedCombatHud(name)
@@ -484,6 +485,11 @@ public sealed partial class UIReaderService : IDisposable
     // buttons, the category title in OnArmouryBoardUpdate).
     private bool IsOwnedByArmouryClassList(string name) =>
         name == "ArmouryBoard" && _config.ArmouryClassList;
+
+    // InventoryListService owns the bag window and its grids while its
+    // category list is on. Off, the bag grid is read by the focus reader again.
+    private bool IsOwnedByInventoryList(string name) =>
+        _config.InventoryCategoryList && InventoryListService.FocusAddons.Contains(name);
 
     // The city pane changes alongside class selection and must not interrupt
     // the selected class. Outside that step its normal reading remains available.
@@ -3017,6 +3023,10 @@ public sealed partial class UIReaderService : IDisposable
             return;
         }
 
+        // The category list ignores bag tabs; their names would only queue
+        // behind its opening sentence.
+        if (IsOwnedByInventoryList("Inventory")) return;
+
         var tab = ReadCheckedInventoryTab(addon);
         if (string.IsNullOrEmpty(tab) || tab == _lastInventoryTab) return;
 
@@ -3831,6 +3841,7 @@ public sealed partial class UIReaderService : IDisposable
         // Do not use the whole HudNoiseAddons set: it also contains quest and
         // character windows whose deliberate keyboard focus is read here.
         if (IsOwnedByArmouryClassList(FindAddonNameForNode(node))
+            || IsOwnedByInventoryList(FindAddonNameForNode(node))
             || IsSuppressedCombatHud(FindAddonNameForNode(node))
             || IsSuppressedCharaMakeCity(FindAddonNameForNode(node))
             || IsSuppressedCharaSelect(FindAddonNameForNode(node)))
